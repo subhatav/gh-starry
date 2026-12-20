@@ -1,0 +1,22 @@
+.DS_Store
+
+# IDEs & Editors
+.zed/
+.idea/
+.vscode/*
+.openidea/
+*.code-workspace
+
+# Build Artifacts
+/target/
+
+# Secrets & Environment
+.env
+.env.*
+
+# AI & SDD tooling
+.specify/
+.claude/
+.wibey/
+.code_puppy/
+.code-review-graph/
