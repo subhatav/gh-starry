@@ -84,6 +84,13 @@ query FetchStarredRepos($reposCursor: String) {
           primaryLanguage {
             name
           }
+          repositoryTopics(first: 10) {
+            nodes {
+              topic {
+                name
+              }
+            }
+          }
         }
       }
     }
@@ -261,6 +268,22 @@ pub struct RepositoryNodeDto {
     pub updated_at: String,
     pub url: String,
     pub primary_language: Option<LanguageDto>,
+    pub repository_topics: Option<RepoTopicsConnectionDto>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RepoTopicsConnectionDto {
+    pub nodes: Vec<Option<RepoTopicNodeDto>>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RepoTopicNodeDto {
+    pub topic: TopicNameDto,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TopicNameDto {
+    pub name: String,
 }
 
 #[derive(Debug, Deserialize)]

@@ -152,6 +152,7 @@ mod tests {
             updated_at: updated.to_owned(),
             starred_at: starred.to_owned(),
             url: String::new(),
+            topics: Vec::new(),
             list_ids: Vec::new(),
         }
     }

@@ -229,6 +229,13 @@ impl GitHubClient {
                     updated_at: edge.node.updated_at,
                     starred_at: edge.starred_at,
                     url: edge.node.url,
+                    topics: edge.node.repository_topics.map_or_default(|conn| {
+                        conn.nodes
+                            .into_iter()
+                            .flatten()
+                            .map(|n| n.topic.name)
+                            .collect()
+                    }),
                     list_ids: Vec::new(),
                 });
             }
@@ -431,6 +438,7 @@ mod tests {
                 updated_at: String::new(),
                 starred_at: String::new(),
                 url: String::new(),
+                topics: Vec::new(),
                 list_ids: Vec::new(),
             },
             Repository {
@@ -442,6 +450,7 @@ mod tests {
                 updated_at: String::new(),
                 starred_at: String::new(),
                 url: String::new(),
+                topics: Vec::new(),
                 list_ids: Vec::new(),
             },
             Repository {
@@ -453,6 +462,7 @@ mod tests {
                 updated_at: String::new(),
                 starred_at: String::new(),
                 url: String::new(),
+                topics: Vec::new(),
                 list_ids: Vec::new(),
             },
         ];

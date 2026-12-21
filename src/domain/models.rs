@@ -19,6 +19,8 @@ pub struct Repository {
     pub updated_at: String,
     pub starred_at: String,
     pub url: String,
+    /// Repository topic names (e.g., `["rust", "tui"]`).
+    pub topics: Vec<String>,
     /// IDs of all `StarList`s containing this repository (empty if uncategorized).
     pub list_ids: Vec<String>,
 }
