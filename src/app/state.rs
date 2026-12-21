@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::domain::{RateLimit, Repository, StarList};
+use crate::domain::{RateLimit, Repository, StarList, matches_filter};
+use crate::export::{ExportFormat, ExportScope};
 
 /// Active pane focus in the 2-pane TUI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -144,6 +145,13 @@ pub enum ModalState {
     ConfirmQuit {
         dirty_count: usize,
     },
+    Export {
+        scope: ExportScope,
+        format: ExportFormat,
+        path: String,
+        validation_error: Option<String>,
+    },
+    Help,
 }
 
 /// Complete in-memory TUI application state.
@@ -157,6 +165,8 @@ pub struct AppState {
     pub selected_repo: usize,
     pub selected_repo_ids: HashSet<String>,
     pub staged_orders: HashMap<String, Vec<String>>,
+    pub filter_query: String,
+    pub filter_editing: bool,
     pub sync_status: SyncStatus,
     pub modal: ModalState,
     pub toast: Option<Toast>,
@@ -207,10 +217,11 @@ impl AppState {
         }
     }
 
-    /// Returns the repositories visible in the right pane for the active sidebar entry.
+    /// Returns the repositories visible in the right pane for the active sidebar entry,
+    /// filtered by `filter_query` when non-empty.
     #[must_use]
     pub fn visible_repos(&self) -> Vec<&Repository> {
-        match self.active_sidebar_entry() {
+        let base: Vec<&Repository> = match self.active_sidebar_entry() {
             SidebarEntry::AllStars => self.repos.iter().collect(),
             SidebarEntry::Uncategorized => self
                 .repos
@@ -235,6 +246,26 @@ impl AppState {
                     .filter_map(|id| by_id.get(id.as_str()).copied())
                     .collect()
             }
+        };
+        if self.filter_query.trim().is_empty() {
+            base
+        } else {
+            base.into_iter()
+                .filter(|repo| matches_filter(repo, &self.filter_query))
+                .collect()
+        }
+    }
+
+    /// Returns a human-readable title for the active sidebar view (used for export defaults).
+    #[must_use]
+    pub fn active_view_title(&self) -> String {
+        match self.active_sidebar_entry() {
+            SidebarEntry::AllStars => "All Stars".to_owned(),
+            SidebarEntry::Uncategorized => "Uncategorized".to_owned(),
+            SidebarEntry::List(idx) => self
+                .lists
+                .get(idx)
+                .map_or_else(|| "List".to_owned(), |l| l.name.clone()),
         }
     }
 

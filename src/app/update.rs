@@ -4,6 +4,10 @@ use crate::app::state::{
     TriState,
 };
 use crate::domain::{SortMode, plan_minimal_reorder, sort_repo_ids, swap_adjacent};
+use crate::export::{
+    ExportFormat, ExportRepo, ExportScope, ExportSection, default_export_path, export_json,
+    export_markdown,
+};
 
 /// Conservative default pacing delay (ms) between sequential `updateUserListsForItem` calls,
 /// empirically validated above the `100ms` deterministic floor in Feature 001's spike.
@@ -119,6 +123,75 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
             state.toast = Some(Toast::error(message));
             Vec::new()
         }
+        Action::ExportCompleted(result) => {
+            match result {
+                Ok(path) => state.toast = Some(Toast::success(format!("Exported to {path}"))),
+                Err(err) => state.toast = Some(Toast::error(format!("Export failed: {err}"))),
+            }
+            Vec::new()
+        }
+        Action::BrowserOpenCompleted(result) => {
+            match result {
+                Ok(url) => state.toast = Some(Toast::info(format!("Opened {url}"))),
+                Err(err) => state.toast = Some(Toast::error(format!("Browser error: {err}"))),
+            }
+            Vec::new()
+        }
+        Action::ExportToggleScope => {
+            let view_title = state.active_view_title();
+            if let ModalState::Export {
+                scope,
+                format,
+                path,
+                validation_error,
+            } = &mut state.modal
+            {
+                *scope = scope.toggled();
+                *path = default_export_path(*scope, &view_title, *format);
+                *validation_error = None;
+            }
+            Vec::new()
+        }
+        Action::ExportToggleFormat => {
+            let view_title = state.active_view_title();
+            if let ModalState::Export {
+                scope,
+                format,
+                path,
+                validation_error,
+            } = &mut state.modal
+            {
+                *format = format.toggled();
+                *path = default_export_path(*scope, &view_title, *format);
+                *validation_error = None;
+            }
+            Vec::new()
+        }
+        Action::FilterChar(ch) => {
+            if state.filter_editing {
+                state.filter_query.push(ch);
+                state.selected_repo = 0;
+            }
+            Vec::new()
+        }
+        Action::FilterBackspace => {
+            if state.filter_editing {
+                state.filter_query.pop();
+                state.selected_repo = 0;
+            }
+            Vec::new()
+        }
+        Action::FilterConfirm => {
+            state.filter_editing = false;
+            state.clamp_selections();
+            Vec::new()
+        }
+        Action::ClearFilter => {
+            state.filter_query.clear();
+            state.filter_editing = false;
+            state.clamp_selections();
+            Vec::new()
+        }
         Action::ModalChar(ch) => {
             handle_modal_char(state, ch);
             Vec::new()
@@ -188,6 +261,8 @@ fn handle_normal_action(state: &mut AppState, action: &Action) -> Vec<Effect> {
                         state.selected_sidebar = next;
                         state.selected_repo = 0;
                         state.selected_repo_ids.clear();
+                        state.filter_query.clear();
+                        state.filter_editing = false;
                     }
                 }
                 PaneFocus::Repos => {
@@ -205,6 +280,8 @@ fn handle_normal_action(state: &mut AppState, action: &Action) -> Vec<Effect> {
                         state.selected_sidebar = prev;
                         state.selected_repo = 0;
                         state.selected_repo_ids.clear();
+                        state.filter_query.clear();
+                        state.filter_editing = false;
                     }
                 }
                 PaneFocus::Repos => {
@@ -338,6 +415,33 @@ fn handle_normal_action(state: &mut AppState, action: &Action) -> Vec<Effect> {
             open_push_confirm_modal(state);
             Vec::new()
         }
+        Action::StartFilter => {
+            state.filter_editing = true;
+            state.focus = PaneFocus::Repos;
+            Vec::new()
+        }
+        Action::OpenExportModal => {
+            let scope = ExportScope::CurrentView;
+            let format = ExportFormat::Markdown;
+            let path = default_export_path(scope, &state.active_view_title(), format);
+            state.modal = ModalState::Export {
+                scope,
+                format,
+                path,
+                validation_error: None,
+            };
+            Vec::new()
+        }
+        Action::OpenSelectedInBrowser => {
+            if let Some(url) = state.selected_repository().map(|r| r.url.clone()) {
+                return vec![Effect::OpenInBrowser { url }];
+            }
+            Vec::new()
+        }
+        Action::ToggleHelp => {
+            state.modal = ModalState::Help;
+            Vec::new()
+        }
         Action::Quit => {
             if state.has_dirty_orders() {
                 state.modal = ModalState::ConfirmQuit {
@@ -429,6 +533,11 @@ fn handle_modal_char(state: &mut AppState, ch: char) {
             name,
             validation_error,
             ..
+        }
+        | ModalState::Export {
+            path: name,
+            validation_error,
+            ..
         } => {
             name.push(ch);
             *validation_error = None;
@@ -447,6 +556,11 @@ fn handle_modal_backspace(state: &mut AppState) {
             name,
             validation_error,
             ..
+        }
+        | ModalState::Export {
+            path: name,
+            validation_error,
+            ..
         } => {
             name.pop();
             *validation_error = None;
@@ -458,7 +572,7 @@ fn handle_modal_backspace(state: &mut AppState) {
 #[allow(clippy::too_many_lines)]
 fn handle_modal_confirm(state: &mut AppState) -> Vec<Effect> {
     match std::mem::take(&mut state.modal) {
-        ModalState::None => Vec::new(),
+        ModalState::None | ModalState::Help => Vec::new(),
         ModalState::CreateList { name, .. } => {
             let trimmed = name.trim().to_owned();
             if trimmed.is_empty() {
@@ -580,6 +694,74 @@ fn handle_modal_confirm(state: &mut AppState) -> Vec<Effect> {
             state.should_quit = true;
             Vec::new()
         }
+        ModalState::Export {
+            scope,
+            format,
+            path,
+            ..
+        } => {
+            let trimmed = path.trim().to_owned();
+            if trimmed.is_empty() {
+                state.modal = ModalState::Export {
+                    scope,
+                    format,
+                    path,
+                    validation_error: Some("Output file path cannot be empty.".to_owned()),
+                };
+                return Vec::new();
+            }
+            let sections = build_export_sections(state, scope);
+            let content = match format {
+                ExportFormat::Markdown => export_markdown(&sections),
+                ExportFormat::Json => match export_json(&sections) {
+                    Ok(json) => json,
+                    Err(err) => {
+                        state.toast = Some(Toast::error(format!("JSON export error: {err}")));
+                        return Vec::new();
+                    }
+                },
+            };
+            vec![Effect::ExportToFile {
+                path: trimmed,
+                content,
+            }]
+        }
+    }
+}
+
+fn build_export_sections(state: &AppState, scope: ExportScope) -> Vec<ExportSection> {
+    match scope {
+        ExportScope::CurrentView => {
+            let title = state.active_view_title();
+            let description = state.active_user_list().and_then(|l| l.description.clone());
+            let repos = state
+                .visible_repos()
+                .into_iter()
+                .map(ExportRepo::from)
+                .collect();
+            vec![ExportSection {
+                title,
+                description,
+                repos,
+            }]
+        }
+        ExportScope::AllLists => state
+            .lists
+            .iter()
+            .map(|list| {
+                let order = state.effective_list_order(list);
+                let repos = order
+                    .iter()
+                    .filter_map(|id| state.repos.iter().find(|r| r.id == *id))
+                    .map(ExportRepo::from)
+                    .collect();
+                ExportSection {
+                    title: list.name.clone(),
+                    description: list.description.clone(),
+                    repos,
+                }
+            })
+            .collect(),
     }
 }
 
@@ -623,6 +805,12 @@ fn reverse_active_list_order(state: &mut AppState) {
 
 fn move_selected_repo(state: &mut AppState, move_down: bool) {
     if state.focus != PaneFocus::Repos {
+        return;
+    }
+    if !state.filter_query.trim().is_empty() {
+        state.toast = Some(Toast::info(
+            "Clear filter (Esc) before manually reordering.",
+        ));
         return;
     }
     let Some(list) = state.active_user_list().cloned() else {
@@ -760,6 +948,7 @@ mod tests {
                 updated_at: "2026-12-18T00:00:00Z".to_owned(),
                 starred_at: "2026-12-01T00:00:00Z".to_owned(),
                 url: "https://github.com/ratatui/ratatui".to_owned(),
+                topics: vec!["tui".to_owned()],
                 list_ids: vec!["L1".to_owned()],
             },
             Repository {
@@ -771,6 +960,7 @@ mod tests {
                 updated_at: "2026-12-19T00:00:00Z".to_owned(),
                 starred_at: "2026-12-02T00:00:00Z".to_owned(),
                 url: "https://github.com/tokio-rs/tokio".to_owned(),
+                topics: vec!["async".to_owned()],
                 list_ids: vec!["L1".to_owned(), "L2".to_owned()],
             },
             Repository {
@@ -782,6 +972,7 @@ mod tests {
                 updated_at: "2026-12-10T00:00:00Z".to_owned(),
                 starred_at: "2026-12-03T00:00:00Z".to_owned(),
                 url: "https://github.com/serde-rs/serde".to_owned(),
+                topics: Vec::new(),
                 list_ids: Vec::new(),
             },
         ];
@@ -1070,5 +1261,46 @@ mod tests {
                 .as_ref()
                 .is_some_and(|t| t.kind == ToastKind::Error)
         );
+    }
+
+    #[test]
+    fn filter_blocks_manual_reorder_and_export_and_browser_emit_effects() {
+        let mut state = AppState::new();
+        let _ = update(&mut state, Action::SyncSucceeded(sample_snapshot()));
+        let _ = update(&mut state, Action::MoveDown);
+        let _ = update(&mut state, Action::MoveDown); // L1
+
+        // Start filter and type "tui"
+        let _ = update(&mut state, Action::StartFilter);
+        for ch in "tui".chars() {
+            let _ = update(&mut state, Action::FilterChar(ch));
+        }
+        let _ = update(&mut state, Action::FilterConfirm);
+        assert_eq!(state.visible_repos().len(), 1);
+
+        // Manual reorder while filtered is blocked
+        let _ = update(&mut state, Action::MoveRepoDown);
+        assert!(!state.is_list_dirty("L1"));
+
+        // Open in browser emits OpenInBrowser effect
+        let browser = update(&mut state, Action::OpenSelectedInBrowser);
+        assert_eq!(
+            browser,
+            vec![Effect::OpenInBrowser {
+                url: "https://github.com/ratatui/ratatui".to_owned()
+            }]
+        );
+
+        // Export modal emits ExportToFile effect
+        let _ = update(&mut state, Action::OpenExportModal);
+        let exported = update(&mut state, Action::ModalConfirm);
+        assert_eq!(exported.len(), 1);
+        assert!(matches!(exported[0], Effect::ExportToFile { .. }));
+
+        // Help overlay toggles cleanly
+        let _ = update(&mut state, Action::ToggleHelp);
+        assert_eq!(state.modal, ModalState::Help);
+        let _ = update(&mut state, Action::ModalCancel);
+        assert_eq!(state.modal, ModalState::None);
     }
 }

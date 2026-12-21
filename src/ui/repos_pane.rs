@@ -6,6 +6,7 @@ use crate::app::{AppState, PaneFocus, SidebarEntry, SyncStatus};
 use crate::ui::theme;
 
 /// Renders the right-hand Repositories table for the active sidebar entry.
+#[allow(clippy::too_many_lines)]
 pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
     let focused = state.focus == PaneFocus::Repos;
     let border_style = if focused {
@@ -20,10 +21,25 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
     } else {
         format!(" [{} selected]", state.selected_repo_ids.len())
     };
+    let filter_suffix = if state.filter_editing {
+        format!(" [/{}_]", state.filter_query)
+    } else if !state.filter_query.is_empty() {
+        format!(" [/{}]", state.filter_query)
+    } else {
+        String::new()
+    };
     let active_title = match state.active_sidebar_entry() {
-        SidebarEntry::AllStars => format!(" All Stars ({}){selected_suffix} ", visible.len()),
+        SidebarEntry::AllStars => {
+            format!(
+                " All Stars ({}){filter_suffix}{selected_suffix} ",
+                visible.len()
+            )
+        }
         SidebarEntry::Uncategorized => {
-            format!(" Uncategorized ({}){selected_suffix} ", visible.len())
+            format!(
+                " Uncategorized ({}){filter_suffix}{selected_suffix} ",
+                visible.len()
+            )
         }
         SidebarEntry::List(idx) => {
             if let Some(list) = state.lists.get(idx) {
@@ -33,12 +49,15 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
                     ""
                 };
                 format!(
-                    " [{}] ({}){dirty_suffix}{selected_suffix} ",
+                    " [{}] ({}){dirty_suffix}{filter_suffix}{selected_suffix} ",
                     list.name,
                     visible.len()
                 )
             } else {
-                format!(" [List] ({}){selected_suffix} ", visible.len())
+                format!(
+                    " [List] ({}){filter_suffix}{selected_suffix} ",
+                    visible.len()
+                )
             }
         }
     };

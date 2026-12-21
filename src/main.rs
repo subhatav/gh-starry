@@ -1,4 +1,5 @@
 use std::io::{self, Stdout};
+use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -78,12 +79,32 @@ fn map_key_to_action(key: KeyEvent, state: &AppState) -> Option<Action> {
             _ => None,
         },
         ModalState::PushInProgress(_) => None,
+        ModalState::Help => match key.code {
+            KeyCode::Esc | KeyCode::Char('?' | 'q') => Some(Action::ModalCancel),
+            _ => None,
+        },
+        ModalState::Export { .. } => match key.code {
+            KeyCode::Tab | KeyCode::Left | KeyCode::Right => Some(Action::ExportToggleScope),
+            KeyCode::Up | KeyCode::Down => Some(Action::ExportToggleFormat),
+            KeyCode::Enter => Some(Action::ModalConfirm),
+            KeyCode::Esc => Some(Action::ModalCancel),
+            KeyCode::Backspace => Some(Action::ModalBackspace),
+            KeyCode::Char(ch) => Some(Action::ModalChar(ch)),
+            _ => None,
+        },
         ModalState::ManageLists { .. } => match key.code {
             KeyCode::Char('j') | KeyCode::Down => Some(Action::ModalMoveDown),
             KeyCode::Char('k') | KeyCode::Up => Some(Action::ModalMoveUp),
             KeyCode::Char(' ') => Some(Action::ModalToggle),
             KeyCode::Enter => Some(Action::ModalConfirm),
             KeyCode::Esc | KeyCode::Char('q') => Some(Action::ModalCancel),
+            _ => None,
+        },
+        ModalState::None if state.filter_editing => match key.code {
+            KeyCode::Enter => Some(Action::FilterConfirm),
+            KeyCode::Esc => Some(Action::ClearFilter),
+            KeyCode::Backspace => Some(Action::FilterBackspace),
+            KeyCode::Char(ch) => Some(Action::FilterChar(ch)),
             _ => None,
         },
         ModalState::None => match key.code {
@@ -93,7 +114,17 @@ fn map_key_to_action(key: KeyEvent, state: &AppState) -> Option<Action> {
             KeyCode::Char('l') | KeyCode::Right => Some(Action::FocusRepos),
             KeyCode::Tab => Some(Action::ToggleFocus),
             KeyCode::Char(' ') => Some(Action::ToggleMultiSelect),
-            KeyCode::Esc => Some(Action::ClearMultiSelect),
+            KeyCode::Esc => {
+                if state.filter_query.is_empty() {
+                    Some(Action::ClearMultiSelect)
+                } else {
+                    Some(Action::ClearFilter)
+                }
+            }
+            KeyCode::Char('/') => Some(Action::StartFilter),
+            KeyCode::Char('e') => Some(Action::OpenExportModal),
+            KeyCode::Char('o') => Some(Action::OpenSelectedInBrowser),
+            KeyCode::Char('?') => Some(Action::ToggleHelp),
             KeyCode::Char('n') if state.focus == PaneFocus::Lists => {
                 Some(Action::OpenCreateListModal)
             }
@@ -202,8 +233,42 @@ fn dispatch_effects(
                     .await;
                 });
             }
+            Effect::ExportToFile { path, content } => {
+                tokio::spawn(async move {
+                    let result = tokio::task::spawn_blocking(move || {
+                        std::fs::write(&path, content)
+                            .map(|()| path)
+                            .map_err(|err| err.to_string())
+                    })
+                    .await
+                    .unwrap_or_else(|err| Err(err.to_string()));
+                    let _ = tx_clone.send(Action::ExportCompleted(result));
+                });
+            }
+            Effect::OpenInBrowser { url } => {
+                tokio::spawn(async move {
+                    let result = open_url_in_browser(&url).map(|()| url);
+                    let _ = tx_clone.send(Action::BrowserOpenCompleted(result));
+                });
+            }
         }
     }
+}
+
+fn open_url_in_browser(url: &str) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    let launcher = "open";
+    #[cfg(not(target_os = "macos"))]
+    let launcher = "xdg-open";
+
+    Command::new(launcher)
+        .arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(|err| err.to_string())
 }
 
 #[tokio::main]

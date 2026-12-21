@@ -24,6 +24,18 @@ pub enum Action {
     MoveRepoUp,
     UndoOrder,
     OpenPushConfirm,
+    StartFilter,
+    FilterChar(char),
+    FilterBackspace,
+    FilterConfirm,
+    ClearFilter,
+    OpenExportModal,
+    ExportToggleScope,
+    ExportToggleFormat,
+    ExportCompleted(Result<String, String>),
+    OpenSelectedInBrowser,
+    BrowserOpenCompleted(Result<String, String>),
+    ToggleHelp,
     ModalChar(char),
     ModalBackspace,
     ModalMoveDown,
@@ -74,5 +86,12 @@ pub enum Effect {
         /// `(repo_id, name_with_owner, other_list_ids_without_target)`
         moves: Vec<(String, String, Vec<String>)>,
         delay_ms: u64,
+    },
+    ExportToFile {
+        path: String,
+        content: String,
+    },
+    OpenInBrowser {
+        url: String,
     },
 }

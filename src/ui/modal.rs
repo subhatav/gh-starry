@@ -271,6 +271,80 @@ pub fn render(frame: &mut Frame, state: &AppState) {
             );
             frame.render_widget(widget, area);
         }
+        ModalState::Export {
+            scope,
+            format,
+            path,
+            validation_error,
+        } => {
+            let area = centered_rect(60, 12, frame.area());
+            frame.render_widget(Clear, area);
+            let mut lines = vec![
+                Line::from(vec![
+                    Span::styled("Scope  [Tab]:    ", theme::muted()),
+                    Span::raw(scope.label()),
+                ]),
+                Line::from(vec![
+                    Span::styled("Format [Up/Dn]:  ", theme::muted()),
+                    Span::raw(format.label()),
+                ]),
+                Line::from(""),
+                Line::from(Span::styled("Output file path:", theme::muted())),
+                Line::from(format!("> {path}_")),
+            ];
+            if let Some(err) = validation_error {
+                lines.push(Line::from(Span::styled(err.as_str(), theme::error_style())));
+            } else {
+                lines.push(Line::from(""));
+            }
+            lines.push(Line::from(vec![
+                Span::styled("[Enter] ", theme::success_style()),
+                Span::raw("Export   "),
+                Span::styled("[Esc] ", theme::key_hint()),
+                Span::raw("Cancel"),
+            ]));
+            let widget = Paragraph::new(lines).block(
+                Block::default()
+                    .title(" Export Star Lists ")
+                    .borders(Borders::ALL)
+                    .border_style(theme::modal_border()),
+            );
+            frame.render_widget(widget, area);
+        }
+        ModalState::Help => {
+            let area = centered_rect(66, 20, frame.area());
+            frame.render_widget(Clear, area);
+            let lines = vec![
+                Line::from(Span::styled("Navigation", theme::modal_border())),
+                Line::from("  j/k, Up/Down    Move selection"),
+                Line::from("  Tab, h/l        Switch focus between Lists & Repos"),
+                Line::from("  /               Fuzzy filter (name, desc, topics, lang)"),
+                Line::from("  Esc             Clear filter or multi-select"),
+                Line::from(""),
+                Line::from(Span::styled("Organizing Star Lists", theme::modal_border())),
+                Line::from("  n / R / D       Create / Rename / Delete Star List (Lists pane)"),
+                Line::from("  Space           Toggle multi-select on repos (Repos pane)"),
+                Line::from("  m               Manage Lists modal (single or batch)"),
+                Line::from(""),
+                Line::from(Span::styled(
+                    "Sorting & Pushing Order",
+                    theme::modal_border(),
+                )),
+                Line::from("  s / S           Sort Picker / Reverse list order (staged)"),
+                Line::from("  J / K           Move repo down / up (staged)"),
+                Line::from("  u / P           Undo staged order / Push order to GitHub.com"),
+                Line::from(""),
+                Line::from(Span::styled("Utilities", theme::modal_border())),
+                Line::from("  e / o / r / ? / q   Export / Open browser / Sync / Help / Quit"),
+            ];
+            let widget = Paragraph::new(lines).block(
+                Block::default()
+                    .title(" gh-starry Help (? or Esc to close) ")
+                    .borders(Borders::ALL)
+                    .border_style(theme::modal_border()),
+            );
+            frame.render_widget(widget, area);
+        }
     }
 }
 

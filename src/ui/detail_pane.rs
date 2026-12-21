@@ -8,6 +8,7 @@ use crate::ui::theme;
 
 /// Renders the bottom detail bar (selected repo description, list memberships, rate limit)
 /// and keybinding/status/toast footer.
+#[allow(clippy::too_many_lines)]
 pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
     let chunks = Layout::default()
         .direction(Direction::Vertical)
@@ -30,11 +31,17 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
                 .collect::<Vec<_>>()
                 .join(" ")
         };
+        let topics_suffix = if repo.topics.is_empty() {
+            String::new()
+        } else {
+            format!("  |  Topics: {}", repo.topics.join(", "))
+        };
         (
             Line::from(format!("{} — {desc}", repo.name_with_owner)),
             Line::from(vec![
                 Span::styled("Lists: ", theme::muted()),
                 Span::raw(memberships),
+                Span::styled(topics_suffix, theme::muted()),
             ]),
         )
     } else {
@@ -102,10 +109,14 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
         Span::raw("Push "),
         Span::styled("[u] ", theme::key_hint()),
         Span::raw("Undo "),
-        Span::styled("[n/R/D] ", theme::key_hint()),
-        Span::raw("CRUD "),
-        Span::styled("[q] ", theme::key_hint()),
-        Span::raw("Quit | "),
+        Span::styled("[/] ", theme::key_hint()),
+        Span::raw("Filter "),
+        Span::styled("[e] ", theme::key_hint()),
+        Span::raw("Export "),
+        Span::styled("[o] ", theme::key_hint()),
+        Span::raw("Open "),
+        Span::styled("[?] ", theme::key_hint()),
+        Span::raw("Help | "),
         rate_limit_span,
         status_span,
     ]));
