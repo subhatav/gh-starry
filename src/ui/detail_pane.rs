@@ -4,6 +4,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Wrap};
 
 use crate::app::{AppState, PaneFocus, SidebarEntry};
+use crate::domain::Repository;
 use crate::ui::theme;
 
 /// Pure view-model representing the active bottom keybinding ribbon mode.
@@ -145,13 +146,13 @@ fn build_ribbon_line(ctx: RibbonContext) -> Line<'static> {
 
 /// Renders the bottom detail pane (selected repository wrapped description + memberships)
 /// and the contextual keybinding footer (status and rate limit live in the Top Header Bar).
-pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
+pub fn render(frame: &mut Frame, area: Rect, state: &AppState, selected_repo: Option<&Repository>) {
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([Constraint::Length(5), Constraint::Length(1)])
         .split(area);
 
-    let (title, lines) = if let Some(repo) = state.selected_repository() {
+    let (title, lines) = if let Some(repo) = selected_repo {
         let desc = repo
             .description
             .as_deref()
@@ -236,7 +237,7 @@ mod tests {
         let backend = TestBackend::new(70, 6);
         let mut terminal = Terminal::new(backend).expect("test backend");
         terminal
-            .draw(|f| render(f, f.area(), &state))
+            .draw(|f| render(f, f.area(), &state, state.selected_repository()))
             .expect("draw");
         let text: String = terminal
             .backend()
@@ -307,7 +308,7 @@ mod tests {
         let backend = TestBackend::new(60, 6);
         let mut terminal = Terminal::new(backend).expect("test backend");
         terminal
-            .draw(|f| render(f, f.area(), &state))
+            .draw(|f| render(f, f.area(), &state, state.selected_repository()))
             .expect("draw");
         let text: String = terminal
             .backend()
@@ -318,5 +319,32 @@ mod tests {
             .collect();
         assert!(text.contains("2 selected"));
         assert!(text.contains("[m] Assign"));
+    }
+
+    #[test]
+    fn clearing_selection_reveals_unsaved_order_ribbon_immediately() {
+        let mut state = AppState::default();
+        state.lists.push(crate::domain::StarList {
+            id: "L1".to_owned(),
+            name: "Rust".to_owned(),
+            description: None,
+            repo_ids: vec!["R1".to_owned(), "R2".to_owned()],
+        });
+        state.selected_sidebar = 2;
+        state.focus = PaneFocus::Repos;
+        state
+            .staged_orders
+            .insert("L1".to_owned(), vec!["R2".to_owned(), "R1".to_owned()]);
+        state.selected_repo_ids.insert("R1".to_owned());
+
+        assert_eq!(
+            RibbonContext::from_state(&state),
+            RibbonContext::SelectionMode { count: 1 }
+        );
+        state.selected_repo_ids.clear();
+        assert_eq!(
+            RibbonContext::from_state(&state),
+            RibbonContext::UnsavedOrder
+        );
     }
 }

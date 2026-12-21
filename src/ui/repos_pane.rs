@@ -4,15 +4,13 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Cell, Paragraph, Row, Table, TableState};
 
 use crate::app::{AppState, PaneFocus, SidebarEntry, SyncStatus};
-use crate::domain::{compute_pagination, format_page_indicator};
+use crate::domain::{Repository, compute_pagination, format_page_indicator};
 use crate::ui::theme;
 
 /// Renders the right-hand Repositories table for the active sidebar entry.
 #[allow(clippy::too_many_lines)]
-pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
+pub fn render(frame: &mut Frame, area: Rect, state: &AppState, visible: &[&Repository]) {
     let focused = state.focus == PaneFocus::Repos;
-
-    let visible = state.visible_repos();
     let selected_suffix = if state.selected_repo_ids.is_empty() {
         String::new()
     } else {
@@ -224,7 +222,7 @@ mod tests {
         let backend = TestBackend::new(70, 12);
         let mut terminal = Terminal::new(backend).expect("test backend");
         terminal
-            .draw(|f| render(f, f.area(), &state))
+            .draw(|f| render(f, f.area(), &state, &state.visible_repos()))
             .expect("draw loading");
         let loading_text = buffer_text(&terminal);
         assert!(loading_text.contains("Syncing Star Lists... 3/10"));
@@ -233,7 +231,7 @@ mod tests {
         state.has_synced_once = true;
         state.repos.push(make_repo(1));
         terminal
-            .draw(|f| render(f, f.area(), &state))
+            .draw(|f| render(f, f.area(), &state, &state.visible_repos()))
             .expect("draw refresh");
         let refresh_text = buffer_text(&terminal);
         assert!(refresh_text.contains("org/repo-1"));
@@ -251,7 +249,7 @@ mod tests {
         let backend = TestBackend::new(80, 13);
         let mut terminal = Terminal::new(backend).expect("test backend");
         terminal
-            .draw(|f| render(f, f.area(), &state))
+            .draw(|f| render(f, f.area(), &state, &state.visible_repos()))
             .expect("draw repos");
         let text = buffer_text(&terminal);
         assert!(text.contains("Page 2/3 · 11-20 of 30"));
