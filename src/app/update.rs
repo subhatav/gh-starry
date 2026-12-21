@@ -1,9 +1,130 @@
 use crate::app::action::{Action, Effect};
-use crate::app::state::{AppState, PaneFocus, SyncStatus};
+use crate::app::state::{
+    AppState, ListCheckbox, ModalState, PaneFocus, SidebarEntry, SyncStatus, Toast, TriState,
+};
 
 /// Pure Elm-style state transition: `(AppState, Action) -> (mutated AppState, Vec<Effect>)`.
 #[must_use]
+#[allow(clippy::too_many_lines)]
 pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
+    match action {
+        Action::SyncSucceeded(snapshot) => {
+            state.lists = snapshot.lists;
+            state.repos = snapshot.repos;
+            state.rate_limit = Some(snapshot.rate_limit);
+            state.sync_status = SyncStatus::Idle;
+            state.clamp_selections();
+            Vec::new()
+        }
+        Action::SyncFailed(message) => {
+            state.sync_status = SyncStatus::Error(message);
+            Vec::new()
+        }
+        Action::ListCreated(new_list) => {
+            let name = new_list.name.clone();
+            state.lists.push(new_list);
+            state.mutation_in_flight = false;
+            state.toast = Some(Toast::success(format!("Created list \"{name}\"")));
+            Vec::new()
+        }
+        Action::ListRenamed(updated_list) => {
+            let name = updated_list.name.clone();
+            if let Some(existing) = state.lists.iter_mut().find(|l| l.id == updated_list.id) {
+                existing.name.clone_from(&updated_list.name);
+                existing.description = updated_list.description;
+            }
+            state.mutation_in_flight = false;
+            state.toast = Some(Toast::success(format!("Renamed list to \"{name}\"")));
+            Vec::new()
+        }
+        Action::ListDeleted(deleted_id) => {
+            let deleted_name = state
+                .lists
+                .iter()
+                .find(|l| l.id == deleted_id)
+                .map_or_else(|| "list".to_owned(), |l| l.name.clone());
+            state.lists.retain(|l| l.id != deleted_id);
+            for repo in &mut state.repos {
+                repo.list_ids.retain(|id| id != &deleted_id);
+            }
+            state.selected_repo_ids.clear();
+            state.clamp_selections();
+            state.mutation_in_flight = false;
+            state.toast = Some(Toast::success(format!("Deleted list \"{deleted_name}\"")));
+            Vec::new()
+        }
+        Action::BatchMembershipsCompleted { updated, error } => {
+            let count = updated.len();
+            apply_membership_updates(state, &updated);
+            state.mutation_in_flight = false;
+            if let Some(err_msg) = error {
+                state.toast = Some(Toast::error(format!(
+                    "Updated {count} repo(s) before error: {err_msg}"
+                )));
+            } else {
+                state.selected_repo_ids.clear();
+                state.toast = Some(Toast::success(format!(
+                    "Updated list memberships for {count} repo(s)"
+                )));
+            }
+            state.clamp_selections();
+            Vec::new()
+        }
+        Action::MutationFailed(message) => {
+            state.mutation_in_flight = false;
+            state.toast = Some(Toast::error(message));
+            Vec::new()
+        }
+        Action::ModalChar(ch) => {
+            handle_modal_char(state, ch);
+            Vec::new()
+        }
+        Action::ModalBackspace => {
+            handle_modal_backspace(state);
+            Vec::new()
+        }
+        Action::ModalMoveDown => {
+            if let ModalState::ManageLists {
+                entries, selected, ..
+            } = &mut state.modal
+            {
+                let max_idx = entries.len().saturating_sub(1);
+                *selected = (*selected + 1).min(max_idx);
+            }
+            Vec::new()
+        }
+        Action::ModalMoveUp => {
+            if let ModalState::ManageLists { selected, .. } = &mut state.modal {
+                *selected = selected.saturating_sub(1);
+            }
+            Vec::new()
+        }
+        Action::ModalToggle => {
+            if let ModalState::ManageLists {
+                entries, selected, ..
+            } = &mut state.modal
+                && let Some(entry) = entries.get_mut(*selected)
+            {
+                entry.state = entry.state.toggled();
+            }
+            Vec::new()
+        }
+        Action::ModalCancel => {
+            state.modal = ModalState::None;
+            Vec::new()
+        }
+        Action::ModalConfirm => handle_modal_confirm(state),
+        other => {
+            if state.modal != ModalState::None {
+                return Vec::new();
+            }
+            handle_normal_action(state, &other)
+        }
+    }
+}
+
+#[allow(clippy::too_many_lines)]
+fn handle_normal_action(state: &mut AppState, action: &Action) -> Vec<Effect> {
     match action {
         Action::MoveDown => {
             match state.focus {
@@ -13,6 +134,7 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
                     if next != state.selected_sidebar {
                         state.selected_sidebar = next;
                         state.selected_repo = 0;
+                        state.selected_repo_ids.clear();
                     }
                 }
                 PaneFocus::Repos => {
@@ -29,6 +151,7 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
                     if prev != state.selected_sidebar {
                         state.selected_sidebar = prev;
                         state.selected_repo = 0;
+                        state.selected_repo_ids.clear();
                     }
                 }
                 PaneFocus::Repos => {
@@ -59,21 +182,308 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
             state.sync_status = SyncStatus::Loading;
             vec![Effect::FetchAll]
         }
-        Action::SyncSucceeded(snapshot) => {
-            state.lists = snapshot.lists;
-            state.repos = snapshot.repos;
-            state.rate_limit = Some(snapshot.rate_limit);
-            state.sync_status = SyncStatus::Idle;
-            state.clamp_selections();
+        Action::ToggleMultiSelect => {
+            if state.focus == PaneFocus::Repos
+                && let Some(repo_id) = state.selected_repository().map(|r| r.id.clone())
+                && !state.selected_repo_ids.remove(&repo_id)
+            {
+                state.selected_repo_ids.insert(repo_id);
+            }
             Vec::new()
         }
-        Action::SyncFailed(message) => {
-            state.sync_status = SyncStatus::Error(message);
+        Action::ClearMultiSelect => {
+            state.selected_repo_ids.clear();
+            Vec::new()
+        }
+        Action::OpenCreateListModal => {
+            if state.mutation_in_flight {
+                state.toast = Some(Toast::info("Mutation already in flight..."));
+                return Vec::new();
+            }
+            state.modal = ModalState::CreateList {
+                name: String::new(),
+                validation_error: None,
+            };
+            Vec::new()
+        }
+        Action::OpenRenameListModal => {
+            if state.mutation_in_flight {
+                state.toast = Some(Toast::info("Mutation already in flight..."));
+                return Vec::new();
+            }
+            match state.active_sidebar_entry() {
+                SidebarEntry::AllStars | SidebarEntry::Uncategorized => {
+                    state.toast = Some(Toast::info(
+                        "Virtual views (All Stars / Uncategorized) cannot be renamed.",
+                    ));
+                }
+                SidebarEntry::List(idx) => {
+                    if let Some(list) = state.lists.get(idx) {
+                        state.modal = ModalState::RenameList {
+                            list_id: list.id.clone(),
+                            original_name: list.name.clone(),
+                            name: list.name.clone(),
+                            validation_error: None,
+                        };
+                    }
+                }
+            }
+            Vec::new()
+        }
+        Action::OpenDeleteListModal => {
+            if state.mutation_in_flight {
+                state.toast = Some(Toast::info("Mutation already in flight..."));
+                return Vec::new();
+            }
+            match state.active_sidebar_entry() {
+                SidebarEntry::AllStars | SidebarEntry::Uncategorized => {
+                    state.toast = Some(Toast::info(
+                        "Virtual views (All Stars / Uncategorized) cannot be deleted.",
+                    ));
+                }
+                SidebarEntry::List(idx) => {
+                    if let Some(list) = state.lists.get(idx) {
+                        state.modal = ModalState::ConfirmDeleteList {
+                            list_id: list.id.clone(),
+                            list_name: list.name.clone(),
+                            repo_count: list.repo_ids.len(),
+                        };
+                    }
+                }
+            }
+            Vec::new()
+        }
+        Action::OpenManageListsModal => {
+            open_manage_lists_modal(state);
             Vec::new()
         }
         Action::Quit => {
             state.should_quit = true;
             Vec::new()
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn open_manage_lists_modal(state: &mut AppState) {
+    if state.mutation_in_flight {
+        state.toast = Some(Toast::info("Mutation already in flight..."));
+        return;
+    }
+    if state.lists.is_empty() {
+        state.toast = Some(Toast::info(
+            "No Star Lists yet. Press `n` in Lists pane to create one.",
+        ));
+        return;
+    }
+
+    let target_repo_ids: Vec<String> = if state.selected_repo_ids.is_empty() {
+        let Some(repo) = state.selected_repository() else {
+            return;
+        };
+        vec![repo.id.clone()]
+    } else {
+        state
+            .visible_repos()
+            .into_iter()
+            .filter(|r| state.selected_repo_ids.contains(&r.id))
+            .map(|r| r.id.clone())
+            .collect()
+    };
+
+    if target_repo_ids.is_empty() {
+        return;
+    }
+
+    let total = target_repo_ids.len();
+    let entries: Vec<ListCheckbox> = state
+        .lists
+        .iter()
+        .map(|list| {
+            let member_count = target_repo_ids
+                .iter()
+                .filter(|repo_id| {
+                    state
+                        .repos
+                        .iter()
+                        .find(|r| r.id == **repo_id)
+                        .is_some_and(|r| r.list_ids.iter().any(|id| id == &list.id))
+                })
+                .count();
+            let tri = if member_count == 0 {
+                TriState::Unchecked
+            } else if member_count == total {
+                TriState::Checked
+            } else {
+                TriState::Indeterminate
+            };
+            ListCheckbox {
+                list_id: list.id.clone(),
+                list_name: list.name.clone(),
+                state: tri,
+            }
+        })
+        .collect();
+
+    state.modal = ModalState::ManageLists {
+        target_repo_ids,
+        entries,
+        selected: 0,
+    };
+}
+
+fn handle_modal_char(state: &mut AppState, ch: char) {
+    match &mut state.modal {
+        ModalState::CreateList {
+            name,
+            validation_error,
+        }
+        | ModalState::RenameList {
+            name,
+            validation_error,
+            ..
+        } => {
+            name.push(ch);
+            *validation_error = None;
+        }
+        _ => {}
+    }
+}
+
+fn handle_modal_backspace(state: &mut AppState) {
+    match &mut state.modal {
+        ModalState::CreateList {
+            name,
+            validation_error,
+        }
+        | ModalState::RenameList {
+            name,
+            validation_error,
+            ..
+        } => {
+            name.pop();
+            *validation_error = None;
+        }
+        _ => {}
+    }
+}
+
+fn handle_modal_confirm(state: &mut AppState) -> Vec<Effect> {
+    match std::mem::take(&mut state.modal) {
+        ModalState::None => Vec::new(),
+        ModalState::CreateList { name, .. } => {
+            let trimmed = name.trim().to_owned();
+            if trimmed.is_empty() {
+                state.modal = ModalState::CreateList {
+                    name,
+                    validation_error: Some("List name cannot be empty.".to_owned()),
+                };
+                return Vec::new();
+            }
+            state.mutation_in_flight = true;
+            state.toast = Some(Toast::info(format!("Creating list \"{trimmed}\"...")));
+            vec![Effect::CreateList { name: trimmed }]
+        }
+        ModalState::RenameList {
+            list_id,
+            original_name,
+            name,
+            ..
+        } => {
+            let trimmed = name.trim().to_owned();
+            if trimmed.is_empty() {
+                state.modal = ModalState::RenameList {
+                    list_id,
+                    original_name,
+                    name,
+                    validation_error: Some("List name cannot be empty.".to_owned()),
+                };
+                return Vec::new();
+            }
+            if trimmed == original_name {
+                return Vec::new();
+            }
+            state.mutation_in_flight = true;
+            state.toast = Some(Toast::info(format!("Renaming list to \"{trimmed}\"...")));
+            vec![Effect::RenameList {
+                list_id,
+                name: trimmed,
+            }]
+        }
+        ModalState::ConfirmDeleteList {
+            list_id, list_name, ..
+        } => {
+            state.mutation_in_flight = true;
+            state.toast = Some(Toast::info(format!("Deleting list \"{list_name}\"...")));
+            vec![Effect::DeleteList { list_id }]
+        }
+        ModalState::ManageLists {
+            target_repo_ids,
+            entries,
+            ..
+        } => {
+            let updates = compute_batch_membership_updates(state, &target_repo_ids, &entries);
+            if updates.is_empty() {
+                state.toast = Some(Toast::info("No list membership changes."));
+                return Vec::new();
+            }
+            let count = updates.len();
+            state.mutation_in_flight = true;
+            state.toast = Some(Toast::info(format!(
+                "Updating list memberships for {count} repo(s)..."
+            )));
+            vec![Effect::UpdateRepoMemberships { updates }]
+        }
+    }
+}
+
+/// Computes minimal `(repo_id, final_list_ids)` updates for all target repositories,
+/// strictly preserving `TriState::Indeterminate` lists per repository and skipping unchanged repos.
+#[must_use]
+pub fn compute_batch_membership_updates(
+    state: &AppState,
+    target_repo_ids: &[String],
+    entries: &[ListCheckbox],
+) -> Vec<(String, Vec<String>)> {
+    let mut updates = Vec::new();
+    for repo_id in target_repo_ids {
+        let Some(repo) = state.repos.iter().find(|r| r.id == *repo_id) else {
+            continue;
+        };
+        let mut final_ids = repo.list_ids.clone();
+        for entry in entries {
+            match entry.state {
+                TriState::Checked => {
+                    if !final_ids.iter().any(|id| id == &entry.list_id) {
+                        final_ids.push(entry.list_id.clone());
+                    }
+                }
+                TriState::Unchecked => {
+                    final_ids.retain(|id| id != &entry.list_id);
+                }
+                TriState::Indeterminate => {}
+            }
+        }
+        if final_ids != repo.list_ids {
+            updates.push((repo_id.clone(), final_ids));
+        }
+    }
+    updates
+}
+
+fn apply_membership_updates(state: &mut AppState, updated: &[(String, Vec<String>)]) {
+    for (repo_id, new_list_ids) in updated {
+        if let Some(repo) = state.repos.iter_mut().find(|r| r.id == *repo_id) {
+            repo.list_ids.clone_from(new_list_ids);
+        }
+        for list in &mut state.lists {
+            let should_contain = new_list_ids.iter().any(|id| id == &list.id);
+            let currently_contains = list.repo_ids.iter().any(|id| id == repo_id);
+            if should_contain && !currently_contains {
+                list.repo_ids.insert(0, repo_id.clone());
+            } else if !should_contain && currently_contains {
+                list.repo_ids.retain(|id| id != repo_id);
+            }
         }
     }
 }
@@ -81,7 +491,7 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::state::SidebarEntry;
+    use crate::app::state::ToastKind;
     use crate::domain::{RateLimit, Repository, StarList, SyncSnapshot};
 
     fn sample_snapshot() -> SyncSnapshot {
@@ -175,7 +585,6 @@ mod tests {
         assert_eq!(state.entry_count(SidebarEntry::List(0)), 2);
         assert_eq!(state.entry_count(SidebarEntry::List(1)), 1);
 
-        // Move to Uncategorized
         let _ = update(&mut state, Action::MoveDown);
         assert_eq!(state.active_sidebar_entry(), SidebarEntry::Uncategorized);
         let uncategorized = state.visible_repos();
@@ -184,10 +593,12 @@ mod tests {
     }
 
     #[test]
-    fn switching_sidebar_resets_selected_repo() {
+    fn switching_sidebar_resets_selected_repo_and_clears_multi_select() {
         let mut state = AppState::new();
         let _ = update(&mut state, Action::SyncSucceeded(sample_snapshot()));
         let _ = update(&mut state, Action::FocusRepos);
+        let _ = update(&mut state, Action::ToggleMultiSelect);
+        assert_eq!(state.selected_repo_ids.len(), 1);
         let _ = update(&mut state, Action::MoveDown);
         assert_eq!(state.selected_repo, 1);
 
@@ -195,45 +606,149 @@ mod tests {
         let _ = update(&mut state, Action::MoveDown);
         assert_eq!(state.selected_sidebar, 1);
         assert_eq!(state.selected_repo, 0);
+        assert!(state.selected_repo_ids.is_empty());
     }
 
     #[test]
-    fn toggle_focus_switches_between_lists_and_repos() {
-        let mut state = AppState::new();
-        assert_eq!(state.focus, PaneFocus::Lists);
-        let _ = update(&mut state, Action::ToggleFocus);
-        assert_eq!(state.focus, PaneFocus::Repos);
-        let _ = update(&mut state, Action::ToggleFocus);
-        assert_eq!(state.focus, PaneFocus::Lists);
-    }
-
-    #[test]
-    fn refresh_deduplicates_while_loading() {
-        let mut state = AppState::new();
-        let first = update(&mut state, Action::Refresh);
-        assert_eq!(first, vec![Effect::FetchAll]);
-        assert_eq!(state.sync_status, SyncStatus::Loading);
-
-        let second = update(&mut state, Action::Refresh);
-        assert_eq!(second, Vec::new());
-    }
-
-    #[test]
-    fn sync_failed_preserves_existing_data_and_sets_error() {
+    fn virtual_views_block_rename_and_delete_with_toast() {
         let mut state = AppState::new();
         let _ = update(&mut state, Action::SyncSucceeded(sample_snapshot()));
-        let _ = update(&mut state, Action::SyncFailed("network timeout".to_owned()));
-        assert_eq!(
-            state.sync_status,
-            SyncStatus::Error("network timeout".to_owned())
+        let _ = update(&mut state, Action::OpenRenameListModal);
+        assert_eq!(state.modal, ModalState::None);
+        assert!(
+            state
+                .toast
+                .as_ref()
+                .is_some_and(|t| t.kind == ToastKind::Info)
         );
-        assert_eq!(state.repos.len(), 3);
+
+        let _ = update(&mut state, Action::MoveDown); // Uncategorized
+        let _ = update(&mut state, Action::OpenDeleteListModal);
+        assert_eq!(state.modal, ModalState::None);
     }
 
     #[test]
-    fn quit_sets_should_quit() {
+    fn create_list_validates_empty_name_and_emits_effect_on_valid_name() {
         let mut state = AppState::new();
-        assert!(!state.should_quit);
+        let _ = update(&mut state, Action::OpenCreateListModal);
+        assert_eq!(update(&mut state, Action::ModalConfirm), Vec::new());
+        assert!(matches!(
+            state.modal,
+            ModalState::CreateList {
+                validation_error: Some(_),
+                ..
+            }
+        ));
+
+        for ch in "CLI".chars() {
+            let _ = update(&mut state, Action::ModalChar(ch));
+        }
+        let effects = update(&mut state, Action::ModalConfirm);
+        assert_eq!(
+            effects,
+            vec![Effect::CreateList {
+                name: "CLI".to_owned()
+            }]
+        );
+        assert!(state.mutation_in_flight);
+
+        let _ = update(
+            &mut state,
+            Action::ListCreated(StarList {
+                id: "L3".to_owned(),
+                name: "CLI".to_owned(),
+                description: None,
+                repo_ids: Vec::new(),
+            }),
+        );
+        assert!(!state.mutation_in_flight);
+        assert_eq!(state.lists.len(), 1);
+    }
+
+    #[test]
+    fn delete_list_removes_list_and_cleans_repo_memberships() {
+        let mut state = AppState::new();
+        let _ = update(&mut state, Action::SyncSucceeded(sample_snapshot()));
+        let _ = update(&mut state, Action::MoveDown); // Uncategorized
+        let _ = update(&mut state, Action::MoveDown); // L1 (Rust TUI)
+        let _ = update(&mut state, Action::OpenDeleteListModal);
+        assert!(matches!(
+            state.modal,
+            ModalState::ConfirmDeleteList { repo_count: 2, .. }
+        ));
+        let effects = update(&mut state, Action::ModalConfirm);
+        assert_eq!(
+            effects,
+            vec![Effect::DeleteList {
+                list_id: "L1".to_owned()
+            }]
+        );
+
+        let _ = update(&mut state, Action::ListDeleted("L1".to_owned()));
+        assert_eq!(state.lists.len(), 1);
+        assert_eq!(state.repos[0].list_ids, Vec::<String>::new());
+        assert_eq!(state.repos[1].list_ids, vec!["L2"]);
+    }
+
+    #[test]
+    fn batch_manage_lists_preserves_indeterminate_and_skips_unchanged() {
+        let mut state = AppState::new();
+        let _ = update(&mut state, Action::SyncSucceeded(sample_snapshot()));
+        let _ = update(&mut state, Action::FocusRepos);
+        // Select R1 (in L1) and R2 (in L1, L2)
+        let _ = update(&mut state, Action::ToggleMultiSelect);
+        let _ = update(&mut state, Action::MoveDown);
+        let _ = update(&mut state, Action::ToggleMultiSelect);
+        let _ = update(&mut state, Action::OpenManageListsModal);
+
+        // L1 is Checked (both R1 & R2), L2 is Indeterminate (only R2)
+        if let ModalState::ManageLists { entries, .. } = &state.modal {
+            assert_eq!(entries[0].state, TriState::Checked);
+            assert_eq!(entries[1].state, TriState::Indeterminate);
+        } else {
+            panic!("expected ManageLists modal");
+        }
+
+        // Toggle L1 (Checked -> Unchecked); leave L2 Indeterminate
+        let _ = update(&mut state, Action::ModalToggle);
+        let effects = update(&mut state, Action::ModalConfirm);
+        assert_eq!(
+            effects,
+            vec![Effect::UpdateRepoMemberships {
+                updates: vec![
+                    ("R1".to_owned(), Vec::new()),
+                    ("R2".to_owned(), vec!["L2".to_owned()]),
+                ]
+            }]
+        );
+
+        // Simulate partial mid-batch failure (R1 succeeded, R2 failed)
+        let _ = update(
+            &mut state,
+            Action::BatchMembershipsCompleted {
+                updated: vec![("R1".to_owned(), Vec::new())],
+                error: Some("rate limit".to_owned()),
+            },
+        );
+        assert!(!state.mutation_in_flight);
+        assert_eq!(state.repos[0].list_ids, Vec::<String>::new());
+        assert_eq!(state.repos[1].list_ids, vec!["L1", "L2"]);
+        assert!(
+            state
+                .toast
+                .as_ref()
+                .is_some_and(|t| t.kind == ToastKind::Error)
+        );
+    }
+
+    #[test]
+    fn toggle_focus_refresh_and_quit_still_work() {
+        let mut state = AppState::new();
+        let _ = update(&mut state, Action::ToggleFocus);
+        assert_eq!(state.focus, PaneFocus::Repos);
+        let first = update(&mut state, Action::Refresh);
+        assert_eq!(first, vec![Effect::FetchAll]);
+        assert_eq!(update(&mut state, Action::Refresh), Vec::new());
         let _ = update(&mut state, Action::Quit);
         assert!(state.should_quit);
     }

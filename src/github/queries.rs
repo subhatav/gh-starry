@@ -107,6 +107,40 @@ mutation UpdateUserListsForItem($itemId: ID!, $listIds: [ID!]!) {
 }
 ";
 
+pub const CREATE_USER_LIST_MUTATION: &str = r"
+mutation CreateUserList($name: String!) {
+  createUserList(input: { name: $name, isPrivate: false }) {
+    list {
+      id
+      name
+      description
+    }
+  }
+}
+";
+
+pub const UPDATE_USER_LIST_MUTATION: &str = r"
+mutation UpdateUserList($listId: ID!, $name: String!) {
+  updateUserList(input: { listId: $listId, name: $name }) {
+    list {
+      id
+      name
+      description
+    }
+  }
+}
+";
+
+pub const DELETE_USER_LIST_MUTATION: &str = r"
+mutation DeleteUserList($listId: ID!) {
+  deleteUserList(input: { listId: $listId }) {
+    user {
+      id
+    }
+  }
+}
+";
+
 #[derive(Debug, Serialize)]
 pub struct GraphQlRequest<'a, V: Serialize> {
     pub query: &'a str,
@@ -252,9 +286,71 @@ pub struct UpdatedListRefDto {
     pub name: String,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateUserListData {
+    pub create_user_list: Option<MutatedListPayloadDto>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateUserListData {
+    pub update_user_list: Option<MutatedListPayloadDto>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MutatedListPayloadDto {
+    pub list: Option<MutatedListNodeDto>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MutatedListNodeDto {
+    pub id: String,
+    pub name: String,
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeleteUserListData {
+    pub delete_user_list: Option<DeleteUserListPayloadDto>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DeleteUserListPayloadDto {
+    pub user: Option<DeletedListUserDto>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DeletedListUserDto {
+    pub id: String,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deserializes_create_and_update_user_list_responses() {
+        let create_json = r#"{
+            "data": {
+                "createUserList": {
+                    "list": { "id": "UL_1", "name": "Rust TUI", "description": null }
+                }
+            }
+        }"#;
+        let parsed: Result<GraphQlResponse<CreateUserListData>, _> =
+            serde_json::from_str(create_json);
+        assert!(parsed.is_ok());
+        if let Ok(resp) = parsed
+            && let Some(data) = resp.data
+            && let Some(payload) = data.create_user_list
+            && let Some(list) = payload.list
+        {
+            assert_eq!(list.id, "UL_1");
+            assert_eq!(list.name, "Rust TUI");
+        }
+    }
 
     #[test]
     fn deserializes_starred_repos_with_null_metadata() {

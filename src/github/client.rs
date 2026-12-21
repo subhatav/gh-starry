@@ -8,9 +8,10 @@ use thiserror::Error;
 
 use crate::domain::{RateLimit, Repository, StarList, SyncSnapshot};
 use crate::github::queries::{
+    CREATE_USER_LIST_MUTATION, CreateUserListData, DELETE_USER_LIST_MUTATION, DeleteUserListData,
     FETCH_LIST_ITEMS_QUERY, FETCH_STARRED_REPOS_QUERY, FETCH_USER_LISTS_QUERY, GraphQlRequest,
-    GraphQlResponse, ListItemsPageData, RateLimitDto, StarredReposData,
-    UPDATE_USER_LISTS_FOR_ITEM_MUTATION, UpdateUserListsData, UserListsData,
+    GraphQlResponse, ListItemsPageData, RateLimitDto, StarredReposData, UPDATE_USER_LIST_MUTATION,
+    UPDATE_USER_LISTS_FOR_ITEM_MUTATION, UpdateUserListData, UpdateUserListsData, UserListsData,
 };
 
 const GITHUB_GRAPHQL_ENDPOINT: &str = "https://api.github.com/graphql";
@@ -265,6 +266,67 @@ impl GitHubClient {
             .update_user_lists_for_item
             .map_or_default(|payload| payload.lists.into_iter().map(|l| l.id).collect());
         Ok(updated)
+    }
+
+    /// Creates a new GitHub Star List.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GitHubError`] on network, HTTP, or GraphQL failures.
+    pub async fn create_user_list(&self, name: &str) -> Result<StarList, GitHubError> {
+        let data: CreateUserListData = self
+            .execute(CREATE_USER_LIST_MUTATION, json!({ "name": name }))
+            .await?;
+        let node = data
+            .create_user_list
+            .and_then(|payload| payload.list)
+            .ok_or(GitHubError::MissingData)?;
+        Ok(StarList {
+            id: node.id,
+            name: node.name,
+            description: node.description,
+            repo_ids: Vec::new(),
+        })
+    }
+
+    /// Renames an existing GitHub Star List.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GitHubError`] on network, HTTP, or GraphQL failures.
+    pub async fn update_user_list(
+        &self,
+        list_id: &str,
+        name: &str,
+    ) -> Result<StarList, GitHubError> {
+        let data: UpdateUserListData = self
+            .execute(
+                UPDATE_USER_LIST_MUTATION,
+                json!({ "listId": list_id, "name": name }),
+            )
+            .await?;
+        let node = data
+            .update_user_list
+            .and_then(|payload| payload.list)
+            .ok_or(GitHubError::MissingData)?;
+        Ok(StarList {
+            id: node.id,
+            name: node.name,
+            description: node.description,
+            repo_ids: Vec::new(),
+        })
+    }
+
+    /// Deletes a GitHub Star List (does not unstar any repositories).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GitHubError`] on network, HTTP, or GraphQL failures.
+    pub async fn delete_user_list(&self, list_id: &str) -> Result<(), GitHubError> {
+        let _data: DeleteUserListData = self
+            .execute(DELETE_USER_LIST_MUTATION, json!({ "listId": list_id }))
+            .await?;
+        Ok(())
     }
 }
 

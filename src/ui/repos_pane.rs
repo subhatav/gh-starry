@@ -15,12 +15,19 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
     };
 
     let visible = state.visible_repos();
+    let selected_suffix = if state.selected_repo_ids.is_empty() {
+        String::new()
+    } else {
+        format!(" [{} selected]", state.selected_repo_ids.len())
+    };
     let active_title = match state.active_sidebar_entry() {
-        SidebarEntry::AllStars => format!(" All Stars ({}) ", visible.len()),
-        SidebarEntry::Uncategorized => format!(" Uncategorized ({}) ", visible.len()),
+        SidebarEntry::AllStars => format!(" All Stars ({}){selected_suffix} ", visible.len()),
+        SidebarEntry::Uncategorized => {
+            format!(" Uncategorized ({}){selected_suffix} ", visible.len())
+        }
         SidebarEntry::List(idx) => {
             let name = state.lists.get(idx).map_or("List", |l| l.name.as_str());
-            format!(" [{name}] ({}) ", visible.len())
+            format!(" [{name}] ({}){selected_suffix} ", visible.len())
         }
     };
 
@@ -40,6 +47,7 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
         return;
     }
 
+    let show_markers = !state.selected_repo_ids.is_empty();
     let rows: Vec<Row> = visible
         .iter()
         .map(|repo| {
@@ -49,8 +57,18 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
                 .updated_at
                 .get(..10)
                 .unwrap_or(repo.updated_at.as_str());
+            let name_cell = if show_markers {
+                let mark = if state.selected_repo_ids.contains(&repo.id) {
+                    "[x]"
+                } else {
+                    "[ ]"
+                };
+                format!("{mark} {}", repo.name_with_owner)
+            } else {
+                repo.name_with_owner.clone()
+            };
             Row::new(vec![
-                Cell::from(repo.name_with_owner.as_str()),
+                Cell::from(name_cell),
                 Cell::from(stars),
                 Cell::from(lang),
                 Cell::from(updated),

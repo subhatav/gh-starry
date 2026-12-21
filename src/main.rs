@@ -11,7 +11,7 @@ use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use tokio::sync::mpsc;
 
-use gh_starry::app::{Action, AppState, Effect, update};
+use gh_starry::app::{Action, AppState, Effect, ModalState, PaneFocus, update};
 use gh_starry::github::{GitHubClient, resolve_token};
 use gh_starry::ui;
 
@@ -47,22 +47,57 @@ fn install_panic_hook() {
     }));
 }
 
-fn map_key_to_action(key: KeyEvent) -> Option<Action> {
+fn map_key_to_action(key: KeyEvent, state: &AppState) -> Option<Action> {
     if key.kind != KeyEventKind::Press {
         return None;
     }
     if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
         return Some(Action::Quit);
     }
-    match key.code {
-        KeyCode::Char('j') | KeyCode::Down => Some(Action::MoveDown),
-        KeyCode::Char('k') | KeyCode::Up => Some(Action::MoveUp),
-        KeyCode::Char('h') | KeyCode::Left => Some(Action::FocusLists),
-        KeyCode::Char('l') | KeyCode::Right => Some(Action::FocusRepos),
-        KeyCode::Tab => Some(Action::ToggleFocus),
-        KeyCode::Char('r') => Some(Action::Refresh),
-        KeyCode::Char('q') => Some(Action::Quit),
-        _ => None,
+
+    match &state.modal {
+        ModalState::CreateList { .. } | ModalState::RenameList { .. } => match key.code {
+            KeyCode::Enter => Some(Action::ModalConfirm),
+            KeyCode::Esc => Some(Action::ModalCancel),
+            KeyCode::Backspace => Some(Action::ModalBackspace),
+            KeyCode::Char(ch) => Some(Action::ModalChar(ch)),
+            _ => None,
+        },
+        ModalState::ConfirmDeleteList { .. } => match key.code {
+            KeyCode::Enter | KeyCode::Char('y' | 'Y') => Some(Action::ModalConfirm),
+            KeyCode::Esc | KeyCode::Char('n' | 'N' | 'q') => Some(Action::ModalCancel),
+            _ => None,
+        },
+        ModalState::ManageLists { .. } => match key.code {
+            KeyCode::Char('j') | KeyCode::Down => Some(Action::ModalMoveDown),
+            KeyCode::Char('k') | KeyCode::Up => Some(Action::ModalMoveUp),
+            KeyCode::Char(' ') => Some(Action::ModalToggle),
+            KeyCode::Enter => Some(Action::ModalConfirm),
+            KeyCode::Esc | KeyCode::Char('q') => Some(Action::ModalCancel),
+            _ => None,
+        },
+        ModalState::None => match key.code {
+            KeyCode::Char('j') | KeyCode::Down => Some(Action::MoveDown),
+            KeyCode::Char('k') | KeyCode::Up => Some(Action::MoveUp),
+            KeyCode::Char('h') | KeyCode::Left => Some(Action::FocusLists),
+            KeyCode::Char('l') | KeyCode::Right => Some(Action::FocusRepos),
+            KeyCode::Tab => Some(Action::ToggleFocus),
+            KeyCode::Char(' ') => Some(Action::ToggleMultiSelect),
+            KeyCode::Esc => Some(Action::ClearMultiSelect),
+            KeyCode::Char('n') if state.focus == PaneFocus::Lists => {
+                Some(Action::OpenCreateListModal)
+            }
+            KeyCode::Char('R') if state.focus == PaneFocus::Lists => {
+                Some(Action::OpenRenameListModal)
+            }
+            KeyCode::Char('D') if state.focus == PaneFocus::Lists => {
+                Some(Action::OpenDeleteListModal)
+            }
+            KeyCode::Char('m') => Some(Action::OpenManageListsModal),
+            KeyCode::Char('r') => Some(Action::Refresh),
+            KeyCode::Char('q') => Some(Action::Quit),
+            _ => None,
+        },
     }
 }
 
@@ -72,16 +107,65 @@ fn dispatch_effects(
     tx: &mpsc::UnboundedSender<Action>,
 ) {
     for effect in effects {
+        let client_clone = client.clone();
+        let tx_clone = tx.clone();
         match effect {
             Effect::FetchAll => {
-                let client_clone = client.clone();
-                let tx_clone = tx.clone();
                 tokio::spawn(async move {
                     let action = match client_clone.fetch_all().await {
                         Ok(snapshot) => Action::SyncSucceeded(snapshot),
                         Err(err) => Action::SyncFailed(err.to_string()),
                     };
                     let _ = tx_clone.send(action);
+                });
+            }
+            Effect::CreateList { name } => {
+                tokio::spawn(async move {
+                    let action = match client_clone.create_user_list(&name).await {
+                        Ok(list) => Action::ListCreated(list),
+                        Err(err) => Action::MutationFailed(err.to_string()),
+                    };
+                    let _ = tx_clone.send(action);
+                });
+            }
+            Effect::RenameList { list_id, name } => {
+                tokio::spawn(async move {
+                    let action = match client_clone.update_user_list(&list_id, &name).await {
+                        Ok(list) => Action::ListRenamed(list),
+                        Err(err) => Action::MutationFailed(err.to_string()),
+                    };
+                    let _ = tx_clone.send(action);
+                });
+            }
+            Effect::DeleteList { list_id } => {
+                tokio::spawn(async move {
+                    let action = match client_clone.delete_user_list(&list_id).await {
+                        Ok(()) => Action::ListDeleted(list_id),
+                        Err(err) => Action::MutationFailed(err.to_string()),
+                    };
+                    let _ = tx_clone.send(action);
+                });
+            }
+            Effect::UpdateRepoMemberships { updates } => {
+                tokio::spawn(async move {
+                    let mut succeeded = Vec::new();
+                    let mut failure = None;
+                    for (repo_id, list_ids) in updates {
+                        match client_clone
+                            .update_user_lists_for_item(&repo_id, &list_ids)
+                            .await
+                        {
+                            Ok(confirmed) => succeeded.push((repo_id, confirmed)),
+                            Err(err) => {
+                                failure = Some(err.to_string());
+                                break;
+                            }
+                        }
+                    }
+                    let _ = tx_clone.send(Action::BatchMembershipsCompleted {
+                        updated: succeeded,
+                        error: failure,
+                    });
                 });
             }
         }
@@ -116,7 +200,7 @@ async fn main() -> Result<()> {
 
         if event::poll(Duration::from_millis(50)).context("failed to poll terminal events")?
             && let Event::Key(key) = event::read().context("failed to read terminal event")?
-            && let Some(action) = map_key_to_action(key)
+            && let Some(action) = map_key_to_action(key, &state)
         {
             let effects = update(&mut state, action);
             dispatch_effects(effects, &client, &tx);

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::domain::{RateLimit, Repository, StarList};
 
@@ -27,6 +27,102 @@ pub enum SyncStatus {
     Error(String),
 }
 
+/// Severity/kind of a transient toast notification.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToastKind {
+    Info,
+    Success,
+    Error,
+}
+
+/// Transient notification rendered in the status/footer area.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Toast {
+    pub kind: ToastKind,
+    pub message: String,
+}
+
+impl Toast {
+    #[must_use]
+    pub fn info(message: impl Into<String>) -> Self {
+        Self {
+            kind: ToastKind::Info,
+            message: message.into(),
+        }
+    }
+
+    #[must_use]
+    pub fn success(message: impl Into<String>) -> Self {
+        Self {
+            kind: ToastKind::Success,
+            message: message.into(),
+        }
+    }
+
+    #[must_use]
+    pub fn error(message: impl Into<String>) -> Self {
+        Self {
+            kind: ToastKind::Error,
+            message: message.into(),
+        }
+    }
+}
+
+/// Tri-state checkbox for single-repo or batch Star List membership management.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TriState {
+    Checked,
+    Indeterminate,
+    Unchecked,
+}
+
+impl TriState {
+    /// Cycles checkbox state on `Space`:
+    /// `Indeterminate -> Checked`, `Checked -> Unchecked`, `Unchecked -> Checked`.
+    #[must_use]
+    pub const fn toggled(self) -> Self {
+        match self {
+            Self::Checked => Self::Unchecked,
+            Self::Indeterminate | Self::Unchecked => Self::Checked,
+        }
+    }
+}
+
+/// One Star List row inside the `ManageLists` modal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListCheckbox {
+    pub list_id: String,
+    pub list_name: String,
+    pub state: TriState,
+}
+
+/// Active modal overlay in `AppState`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum ModalState {
+    #[default]
+    None,
+    CreateList {
+        name: String,
+        validation_error: Option<String>,
+    },
+    RenameList {
+        list_id: String,
+        original_name: String,
+        name: String,
+        validation_error: Option<String>,
+    },
+    ConfirmDeleteList {
+        list_id: String,
+        list_name: String,
+        repo_count: usize,
+    },
+    ManageLists {
+        target_repo_ids: Vec<String>,
+        entries: Vec<ListCheckbox>,
+        selected: usize,
+    },
+}
+
 /// Complete in-memory TUI application state.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct AppState {
@@ -36,7 +132,11 @@ pub struct AppState {
     pub focus: PaneFocus,
     pub selected_sidebar: usize,
     pub selected_repo: usize,
+    pub selected_repo_ids: HashSet<String>,
     pub sync_status: SyncStatus,
+    pub modal: ModalState,
+    pub toast: Option<Toast>,
+    pub mutation_in_flight: bool,
     pub should_quit: bool,
 }
 

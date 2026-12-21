@@ -3,11 +3,11 @@ use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph};
 
-use crate::app::{AppState, SyncStatus};
+use crate::app::{AppState, SyncStatus, ToastKind};
 use crate::ui::theme;
 
 /// Renders the bottom detail bar (selected repo description, list memberships, rate limit)
-/// and keybinding/status footer.
+/// and keybinding/status/toast footer.
 pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
     let chunks = Layout::default()
         .direction(Direction::Vertical)
@@ -66,21 +66,40 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
         None => Span::styled("Rate Limit: --", theme::muted()),
     };
 
-    let status_span = match &state.sync_status {
-        SyncStatus::Idle => Span::raw(""),
-        SyncStatus::Loading => Span::styled(" [Syncing...]", theme::loading_style()),
-        SyncStatus::Error(msg) => Span::styled(format!(" [Error: {msg}]"), theme::error_style()),
+    let status_span = if state.mutation_in_flight {
+        Span::styled(" [Saving...]", theme::loading_style())
+    } else if let Some(toast) = &state.toast {
+        let style = match toast.kind {
+            ToastKind::Info => theme::loading_style(),
+            ToastKind::Success => theme::success_style(),
+            ToastKind::Error => theme::error_style(),
+        };
+        Span::styled(format!(" [{}]", toast.message), style)
+    } else {
+        match &state.sync_status {
+            SyncStatus::Idle => Span::raw(""),
+            SyncStatus::Loading => Span::styled(" [Syncing...]", theme::loading_style()),
+            SyncStatus::Error(msg) => {
+                Span::styled(format!(" [Error: {msg}]"), theme::error_style())
+            }
+        }
     };
 
     let footer = Paragraph::new(Line::from(vec![
         Span::styled("[j/k] ", theme::key_hint()),
-        Span::raw("Nav  "),
-        Span::styled("[Tab/h/l] ", theme::key_hint()),
-        Span::raw("Pane  "),
+        Span::raw("Nav "),
+        Span::styled("[Tab] ", theme::key_hint()),
+        Span::raw("Pane "),
+        Span::styled("[Space] ", theme::key_hint()),
+        Span::raw("Sel "),
+        Span::styled("[m] ", theme::key_hint()),
+        Span::raw("Lists "),
+        Span::styled("[n/R/D] ", theme::key_hint()),
+        Span::raw("CRUD "),
         Span::styled("[r] ", theme::key_hint()),
-        Span::raw("Refresh  "),
+        Span::raw("Sync "),
         Span::styled("[q] ", theme::key_hint()),
-        Span::raw("Quit  |  "),
+        Span::raw("Quit | "),
         rate_limit_span,
         status_span,
     ]));

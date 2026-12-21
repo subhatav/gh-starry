@@ -42,7 +42,15 @@ pub fn error_style() -> Style {
     Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)
 }
 
-/// Loading indicator style.
+/// Success toast style.
+#[must_use]
+pub fn success_style() -> Style {
+    Style::default()
+        .fg(Color::Green)
+        .add_modifier(Modifier::BOLD)
+}
+
+/// Info / loading indicator style.
 #[must_use]
 pub fn loading_style() -> Style {
     Style::default()
@@ -54,4 +62,12 @@ pub fn loading_style() -> Style {
 #[must_use]
 pub fn key_hint() -> Style {
     Style::default().fg(Color::Cyan)
+}
+
+/// Modal border style.
+#[must_use]
+pub fn modal_border() -> Style {
+    Style::default()
+        .fg(Color::Cyan)
+        .add_modifier(Modifier::BOLD)
 }
