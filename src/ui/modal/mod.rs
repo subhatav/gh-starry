@@ -1,3 +1,12 @@
+mod details;
+mod forms;
+mod help;
+
+pub use details::compute_detail_modal_rect;
+use details::{render_list_detail, render_repo_detail};
+use forms::{render_account_auth, render_export, render_list_form_modal, render_manage_lists};
+use help::render_help_modal;
+
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::text::{Line, Span};
@@ -5,7 +14,7 @@ use ratatui::widgets::{
     Block, BorderType, Borders, Clear, Gauge, List, ListItem, ListState, Paragraph, Wrap,
 };
 
-use crate::app::{AppState, ModalState, TriState};
+use crate::app::{AppState, ModalState};
 use crate::domain::SortMode;
 use crate::ui::theme;
 
@@ -130,7 +139,7 @@ pub fn compute_modal_rect(
 /// Computes `ModalDimensions` for a paragraph-based modal whose lines wrap at the
 /// clamped inner width.
 #[must_use]
-fn compute_paragraph_modal_dims(
+pub(super) fn compute_paragraph_modal_dims(
     title: &str,
     lines: &[Line<'_>],
     terminal_area: Rect,
@@ -214,7 +223,7 @@ pub fn render(frame: &mut Frame, state: &AppState) {
     }
 }
 
-fn render_paragraph_modal(
+pub(super) fn render_paragraph_modal(
     frame: &mut Frame,
     title: &str,
     lines: Vec<Line<'_>>,
@@ -250,90 +259,6 @@ fn render_confirm_delete(frame: &mut Frame, list_name: &str, repo_count: usize) 
         ]),
     ];
     render_paragraph_modal(frame, " Confirm Delete ", lines, theme::error_style());
-}
-
-fn render_manage_lists(
-    frame: &mut Frame,
-    target_count: usize,
-    entries: &[crate::app::ListCheckbox],
-    selected: usize,
-) {
-    let title = format!(" Manage Lists ({target_count} repo(s)) ");
-    if entries.is_empty() {
-        let lines = vec![
-            Line::from(Span::styled(
-                "No Star Lists yet. Press 'n' in Lists pane to create one.",
-                theme::muted(),
-            )),
-            Line::from(""),
-            Line::from(vec![
-                Span::styled("[Esc/q] ", theme::key_hint()),
-                Span::raw("Close"),
-            ]),
-        ];
-        render_paragraph_modal(frame, &title, lines, theme::modal_border());
-        return;
-    }
-
-    let hints_line = Line::from(vec![
-        Span::styled("[j/k] ", theme::key_hint()),
-        Span::raw("Nav  "),
-        Span::styled("[Space] ", theme::key_hint()),
-        Span::raw("Toggle  "),
-        Span::styled("[Enter] ", theme::key_hint()),
-        Span::raw("Save  "),
-        Span::styled("[Esc] ", theme::key_hint()),
-        Span::raw("Cancel"),
-    ]);
-    let longest_item = entries
-        .iter()
-        .map(|entry| entry.list_name.chars().count().saturating_add(6))
-        .max()
-        .unwrap_or(16);
-    let hints_w = hints_line
-        .spans
-        .iter()
-        .map(|s| s.content.chars().count())
-        .sum::<usize>();
-    let content_w = u16::try_from(longest_item.max(hints_w)).unwrap_or(u16::MAX);
-    // entries + 1 blank separator + 1 hints row
-    let content_h = u16::try_from(entries.len().saturating_add(2)).unwrap_or(u16::MAX);
-    let dims = compute_modal_rect(&title, content_w, content_h, frame.area());
-
-    frame.render_widget(Clear, dims.rect);
-    let outer = Block::default()
-        .title(title)
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(theme::modal_border());
-    frame.render_widget(outer, dims.rect);
-
-    let chunks = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([Constraint::Min(1), Constraint::Length(1)])
-        .margin(1)
-        .split(dims.rect);
-
-    let items: Vec<ListItem> = entries
-        .iter()
-        .map(|entry| {
-            let marker = match entry.state {
-                TriState::Checked => "[x]",
-                TriState::Indeterminate => "[-]",
-                TriState::Unchecked => "[ ]",
-            };
-            ListItem::new(Line::from(format!("{marker} {}", entry.list_name)))
-        })
-        .collect();
-
-    let mut list_state = ListState::default();
-    list_state.select(Some(selected));
-
-    let list = List::new(items)
-        .highlight_style(theme::highlight_focused())
-        .highlight_symbol("▸ ");
-    frame.render_stateful_widget(list, chunks[0], &mut list_state);
-    frame.render_widget(Paragraph::new(hints_line), chunks[1]);
 }
 
 fn render_sort_picker(frame: &mut Frame, selected: usize) {
@@ -497,636 +422,13 @@ fn render_confirm_quit(frame: &mut Frame, dirty_count: usize) {
     );
 }
 
-fn render_export(
-    frame: &mut Frame,
-    scope: crate::export::ExportScope,
-    format: crate::export::ExportFormat,
-    path: &str,
-    validation_error: Option<&str>,
-) {
-    let mut lines = vec![
-        Line::from(vec![
-            Span::styled("Scope  [Tab]:    ", theme::muted()),
-            Span::raw(scope.label()),
-        ]),
-        Line::from(vec![
-            Span::styled("Format [Up/Dn]:  ", theme::muted()),
-            Span::raw(format.label()),
-        ]),
-        Line::from(""),
-        Line::from(Span::styled("Output file path:", theme::muted())),
-        Line::from(format!("> {path}_")),
-    ];
-    if let Some(err) = validation_error {
-        lines.push(Line::from(Span::styled(err, theme::error_style())));
-    }
-    lines.push(Line::from(""));
-    lines.push(Line::from(vec![
-        Span::styled("[Enter] ", theme::success_style()),
-        Span::raw("Export   "),
-        Span::styled("[Esc] ", theme::key_hint()),
-        Span::raw("Cancel"),
-    ]));
-    render_paragraph_modal(frame, " Export Star Lists ", lines, theme::modal_border());
-}
-
-fn render_account_auth(
-    frame: &mut Frame,
-    viewer_login: Option<&str>,
-    input: &str,
-    is_onboarding: bool,
-    validating: bool,
-    dirty_warning: Option<usize>,
-    error: Option<&str>,
-) {
-    let title = if is_onboarding {
-        " Welcome to gh-starry — GitHub Authentication "
-    } else {
-        " Switch GitHub Account / Token "
-    };
-    let masked = "*".repeat(input.chars().count());
-    let mut lines = Vec::new();
-    if is_onboarding {
-        lines.push(Line::from(
-            "No GitHub token detected (GITHUB_TOKEN / GH_TOKEN / gh auth token).",
-        ));
-    } else if let Some(login) = viewer_login {
-        lines.push(Line::from(vec![
-            Span::styled("Current account: ", theme::muted()),
-            Span::styled(format!("@{login}"), theme::key_hint()),
-        ]));
-    }
-    lines.push(Line::from(Span::styled(
-        "Paste a GitHub PAT (read:user / user scope) or run `gh auth login`.",
-        theme::muted(),
-    )));
-    lines.push(Line::from(Span::styled(
-        "Tokens are kept strictly in memory and never written to disk.",
-        theme::muted(),
-    )));
-    if let Some(dirty_count) = dirty_warning {
-        lines.push(Line::from(Span::styled(
-            format!("WARNING: Switching accounts discards {dirty_count} unpushed list order(s)!"),
-            theme::error_style(),
-        )));
-    }
-    lines.push(Line::from(""));
-    lines.push(Line::from(Span::styled("GitHub Token:", theme::muted())));
-    lines.push(Line::from(format!("> {masked}_")));
-    if validating {
-        lines.push(Line::from(Span::styled(
-            "Validating token against GitHub GraphQL...",
-            theme::loading_style(),
-        )));
-    } else if let Some(err) = error {
-        lines.push(Line::from(Span::styled(err, theme::error_style())));
-    }
-    lines.push(Line::from(""));
-    let cancel_label = if is_onboarding { "Quit" } else { "Cancel" };
-    lines.push(Line::from(vec![
-        Span::styled("[Enter] ", theme::success_style()),
-        Span::raw("Validate & Connect   "),
-        Span::styled("[Esc] ", theme::key_hint()),
-        Span::raw(cancel_label),
-    ]));
-    render_paragraph_modal(frame, title, lines, theme::modal_border());
-}
-
-struct HelpEntry {
-    keys: &'static str,
-    description: &'static str,
-}
-
-struct HelpSection {
-    title: &'static str,
-    entries: &'static [HelpEntry],
-}
-
-const HELP_SECTIONS: &[HelpSection] = &[
-    HelpSection {
-        title: "Navigation",
-        entries: &[
-            HelpEntry {
-                keys: "j/k, Up/Down",
-                description: "Move selection (case-insensitive)",
-            },
-            HelpEntry {
-                keys: "PgUp / PgDn, Ctrl+u / Ctrl+d",
-                description: "Jump up / down one visible page",
-            },
-            HelpEntry {
-                keys: "Tab, h/l",
-                description: "Switch focus between Lists & Repos",
-            },
-            HelpEntry {
-                keys: "[ / ]",
-                description: "Shrink / widen sidebar split",
-            },
-            HelpEntry {
-                keys: "Enter / i",
-                description: "Open List Details (Lists) or Repo Details (Repos)",
-            },
-            HelpEntry {
-                keys: "[/], -/+, 0",
-                description: "Resize / reset Repo Details modal width & height",
-            },
-            HelpEntry {
-                keys: "/",
-                description: "Fuzzy filter (name, desc, topics, lang)",
-            },
-            HelpEntry {
-                keys: "Esc",
-                description: "Clear filter or multi-select",
-            },
-        ],
-    },
-    HelpSection {
-        title: "Organizing Star Lists",
-        entries: &[
-            HelpEntry {
-                keys: "n / c / d",
-                description: "Create / Edit / Delete Star List (Lists pane)",
-            },
-            HelpEntry {
-                keys: "Space",
-                description: "Toggle multi-select on repos (Repos pane)",
-            },
-            HelpEntry {
-                keys: "m",
-                description: "Manage Lists modal (single or batch)",
-            },
-        ],
-    },
-    HelpSection {
-        title: "Sorting & Pushing Order",
-        entries: &[
-            HelpEntry {
-                keys: "s / v",
-                description: "Sort Picker / Reverse list order (staged)",
-            },
-            HelpEntry {
-                keys: theme::reorder_help_keys(),
-                description: "Move repo up / down (staged)",
-            },
-            HelpEntry {
-                keys: "z / p",
-                description: "Reset staged order / Push order to GitHub.com",
-            },
-        ],
-    },
-    HelpSection {
-        title: "Account & Utilities",
-        entries: &[
-            HelpEntry {
-                keys: "a",
-                description: "Switch GitHub Account / Token (in-memory)",
-            },
-            HelpEntry {
-                keys: "e / o / r / ? / q",
-                description: "Export / Open browser / Sync / Help / Quit",
-            },
-        ],
-    },
-];
-
-fn build_help_lines() -> Vec<Line<'static>> {
-    const INDENT: &str = "  ";
-    const GUTTER: usize = 2;
-
-    let max_key_width = HELP_SECTIONS
-        .iter()
-        .flat_map(|section| section.entries.iter())
-        .map(|entry| Span::raw(entry.keys).width())
-        .max()
-        .unwrap_or(0);
-
-    let mut lines = Vec::new();
-    for (idx, section) in HELP_SECTIONS.iter().enumerate() {
-        if idx > 0 {
-            lines.push(Line::from(""));
-        }
-        lines.push(Line::from(Span::styled(
-            section.title,
-            theme::modal_border(),
-        )));
-        for entry in section.entries {
-            let key_width = Span::raw(entry.keys).width();
-            let pad = max_key_width.saturating_sub(key_width) + GUTTER;
-            lines.push(Line::from(vec![
-                Span::raw(INDENT),
-                Span::styled(entry.keys, theme::key_hint()),
-                Span::raw(" ".repeat(pad)),
-                Span::raw(entry.description),
-            ]));
-        }
-    }
-    lines
-}
-
-fn render_help_modal(frame: &mut Frame, scroll: u16) {
-    let lines = build_help_lines();
-
-    let base_title = " Help (? or Esc to close) ";
-    let dims = compute_paragraph_modal_dims(base_title, &lines, frame.area());
-    let total_rows = lines_wrapped_height(&lines, dims.inner_width);
-    let max_scroll = total_rows.saturating_sub(dims.inner_height);
-    let clamped_scroll = scroll.min(max_scroll);
-
-    let title = if dims.scrollable {
-        " Help ([j/k] Scroll, Esc to close) "
-    } else {
-        base_title
-    };
-
-    frame.render_widget(Clear, dims.rect);
-    let widget = Paragraph::new(lines)
-        .wrap(Wrap { trim: true })
-        .scroll((clamped_scroll, 0))
-        .block(
-            Block::default()
-                .title(title)
-                .borders(Borders::ALL)
-                .border_type(BorderType::Rounded)
-                .border_style(theme::modal_border()),
-        );
-    frame.render_widget(widget, dims.rect);
-}
-
-#[allow(clippy::too_many_lines)]
-fn render_list_form_modal(
-    frame: &mut Frame,
-    mode: &crate::app::ListFormMode,
-    name: &str,
-    description: &str,
-    is_private: bool,
-    focused_field: crate::app::ListFormField,
-    validation_error: Option<&str>,
-) {
-    let (title, header_line, submit_label) = match mode {
-        crate::app::ListFormMode::Create => (
-            " Create Star List ",
-            "Create a new GitHub Star List".to_owned(),
-            "Create",
-        ),
-        crate::app::ListFormMode::Edit { original_name, .. } => (
-            " Edit Star List ",
-            format!("Editing \"{original_name}\""),
-            "Save",
-        ),
-    };
-    let name_focused = focused_field == crate::app::ListFormField::Name;
-    let desc_focused = focused_field == crate::app::ListFormField::Description;
-    let privacy_focused = focused_field == crate::app::ListFormField::Privacy;
-
-    let mut lines = vec![
-        Line::from(Span::styled(header_line, theme::muted())),
-        Line::from(""),
-        Line::from(vec![
-            Span::styled(
-                if name_focused {
-                    "> Name:        "
-                } else {
-                    "  Name:        "
-                },
-                if name_focused {
-                    theme::key_hint()
-                } else {
-                    theme::section_label()
-                },
-            ),
-            Span::raw(name),
-            Span::styled(if name_focused { "_" } else { "" }, theme::key_hint()),
-        ]),
-        Line::from(vec![
-            Span::styled(
-                if desc_focused {
-                    "> Description: "
-                } else {
-                    "  Description: "
-                },
-                if desc_focused {
-                    theme::key_hint()
-                } else {
-                    theme::section_label()
-                },
-            ),
-            Span::raw(description),
-            Span::styled(if desc_focused { "_" } else { "" }, theme::key_hint()),
-        ]),
-        Line::from(vec![
-            Span::styled(
-                if privacy_focused {
-                    "> Visibility:  "
-                } else {
-                    "  Visibility:  "
-                },
-                if privacy_focused {
-                    theme::key_hint()
-                } else {
-                    theme::section_label()
-                },
-            ),
-            Span::styled(
-                if is_private {
-                    "[x] Private"
-                } else {
-                    "[ ] Public"
-                },
-                if privacy_focused {
-                    theme::highlight_focused()
-                } else {
-                    theme::header_user()
-                },
-            ),
-        ]),
-        Line::from(""),
-    ];
-
-    if let Some(err) = validation_error {
-        lines.push(Line::from(Span::styled(err, theme::error_style())));
-    }
-    lines.push(Line::from(Span::styled(
-        format!("Tab/↑↓: Field · Space: Toggle Privacy · Enter: {submit_label} · Esc: Cancel"),
-        theme::muted(),
-    )));
-
-    let dims = compute_paragraph_modal_dims(title, &lines, frame.area());
-    frame.render_widget(Clear, dims.rect);
-    let widget = Paragraph::new(lines).wrap(Wrap { trim: true }).block(
-        Block::default()
-            .title(title)
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .border_style(theme::modal_border()),
-    );
-    frame.render_widget(widget, dims.rect);
-}
-
-fn render_list_detail(frame: &mut Frame, state: &AppState, scroll: u16) {
-    let (name, description, privacy_label, repo_count) = match state.active_sidebar_entry() {
-        crate::app::SidebarEntry::AllStars => (
-            "All Starred",
-            "All your starred GitHub repositories",
-            None,
-            state.repos.len(),
-        ),
-        crate::app::SidebarEntry::Uncategorized => (
-            "Uncategorized",
-            "Starred repositories not assigned to any Star List",
-            None,
-            state.repos.iter().filter(|r| r.list_ids.is_empty()).count(),
-        ),
-        crate::app::SidebarEntry::List(idx) => {
-            let Some(list) = state.lists.get(idx) else {
-                return;
-            };
-            let desc = list
-                .description
-                .as_deref()
-                .filter(|s| !s.is_empty())
-                .unwrap_or("No description");
-            let privacy = if list.is_private { "Private" } else { "Public" };
-            (list.name.as_str(), desc, Some(privacy), list.repo_ids.len())
-        }
-    };
-
-    let mut badge_spans = vec![Span::styled(
-        format!(" Repos: {repo_count} "),
-        theme::badge_stars(),
-    )];
-    if let Some(privacy) = privacy_label {
-        badge_spans.push(Span::raw(" "));
-        badge_spans.push(Span::styled(format!(" {privacy} "), theme::badge_list()));
-    }
-
-    let desc_style = if description == "No description" {
-        theme::muted()
-    } else {
-        ratatui::style::Style::default()
-    };
-
-    let lines = vec![
-        Line::from(Span::styled(name, theme::header_title())),
-        Line::from(badge_spans),
-        Line::from(""),
-        Line::from(Span::styled("Description", theme::section_label())),
-        Line::from(Span::styled(description, desc_style)),
-        Line::from(""),
-        Line::from(vec![
-            Span::styled("[j/k] ", theme::key_hint()),
-            Span::raw("Scroll  "),
-            Span::styled("[Esc/q/Enter/i] ", theme::key_hint()),
-            Span::raw("Close"),
-        ]),
-    ];
-
-    let title = " List Details ";
-    let dims = compute_paragraph_modal_dims(title, &lines, frame.area());
-    let total_rows = lines_wrapped_height(&lines, dims.inner_width);
-    let max_scroll = total_rows.saturating_sub(dims.inner_height);
-    let clamped_scroll = scroll.min(max_scroll);
-
-    frame.render_widget(Clear, dims.rect);
-    let widget = Paragraph::new(lines)
-        .wrap(Wrap { trim: true })
-        .scroll((clamped_scroll, 0))
-        .block(
-            Block::default()
-                .title(title)
-                .borders(Borders::ALL)
-                .border_type(BorderType::Rounded)
-                .border_style(theme::modal_border()),
-        );
-    frame.render_widget(widget, dims.rect);
-}
-
-/// Computes a centered Repo Detail modal `Rect` sized by `width_pct` (35..=95) and optional
-/// `height_pct` (25..=95; `None` = compact content-fit height capped at 65% of terminal height),
-/// clamped safely so tiny terminals never panic or collapse.
-#[must_use]
-pub fn compute_detail_modal_rect(
-    area: Rect,
-    width_pct: u16,
-    height_pct: Option<u16>,
-    content_rows: u16,
-) -> Rect {
-    let w_pct = width_pct.clamp(
-        crate::app::state::MIN_REPO_DETAIL_WIDTH_PCT,
-        crate::app::state::MAX_REPO_DETAIL_WIDTH_PCT,
-    );
-    let raw_w = (u32::from(area.width) * u32::from(w_pct)) / 100;
-    let min_w = area.width.min(24);
-    let width = u16::try_from(raw_w)
-        .unwrap_or(area.width)
-        .clamp(min_w, area.width);
-
-    let min_h = area.height.min(10);
-    let height = if let Some(h_pct) = height_pct {
-        let clamped_h_pct = h_pct.clamp(
-            crate::app::state::MIN_REPO_DETAIL_HEIGHT_PCT,
-            crate::app::state::MAX_REPO_DETAIL_HEIGHT_PCT,
-        );
-        let raw_h = (u32::from(area.height) * u32::from(clamped_h_pct)) / 100;
-        u16::try_from(raw_h)
-            .unwrap_or(area.height)
-            .clamp(min_h, area.height)
-    } else {
-        let raw_max_h = (u32::from(area.height) * 65) / 100;
-        let max_default_h = u16::try_from(raw_max_h)
-            .unwrap_or(area.height)
-            .clamp(min_h, area.height);
-        content_rows.saturating_add(3).clamp(min_h, max_default_h)
-    };
-
-    let x = area.x.saturating_add(area.width.saturating_sub(width) / 2);
-    let y = area
-        .y
-        .saturating_add(area.height.saturating_sub(height) / 2);
-    Rect {
-        x,
-        y,
-        width,
-        height,
-    }
-}
-
-fn build_repo_detail_lines<'a>(
-    repo: &'a crate::domain::Repository,
-    list_names: &[&'a str],
-) -> Vec<Line<'a>> {
-    let desc = repo
-        .description
-        .as_deref()
-        .filter(|s| !s.is_empty())
-        .unwrap_or("No description.");
-
-    let mut badge_spans = vec![Span::styled(
-        format!(" Stars: {} ", repo.stargazer_count),
-        theme::badge_stars(),
-    )];
-    if let Some(lang) = repo.primary_language.as_deref().filter(|s| !s.is_empty()) {
-        badge_spans.push(Span::raw(" "));
-        badge_spans.push(Span::styled(format!(" {lang} "), theme::badge_language()));
-    }
-
-    let mut lines: Vec<Line<'a>> = vec![
-        Line::from(Span::styled(&repo.name_with_owner, theme::header_title())),
-        Line::from(badge_spans),
-        Line::from(vec![
-            Span::styled("URL: ", theme::muted()),
-            Span::styled(&repo.url, theme::key_hint()),
-        ]),
-        Line::from(""),
-    ];
-
-    let mut list_spans = vec![Span::styled("Lists: ", theme::section_label())];
-    if list_names.is_empty() {
-        list_spans.push(Span::styled("Uncategorized", theme::muted()));
-    } else {
-        for (idx, name) in list_names.iter().enumerate() {
-            if idx > 0 {
-                list_spans.push(Span::raw(" "));
-            }
-            list_spans.push(Span::styled(format!(" {name} "), theme::badge_list()));
-        }
-    }
-    lines.push(Line::from(list_spans));
-
-    lines.push(Line::from(""));
-    lines.push(Line::from(Span::styled(
-        "Description",
-        theme::section_label(),
-    )));
-    lines.push(Line::from(desc));
-    lines
-}
-
-fn render_repo_detail(
-    frame: &mut Frame,
-    state: &AppState,
-    scroll: u16,
-    width_pct: u16,
-    height_pct: Option<u16>,
-) {
-    let Some(repo) = state.selected_repository() else {
-        return;
-    };
-
-    let list_names = state.list_names_for_repo(repo);
-    let lines = build_repo_detail_lines(repo, &list_names);
-
-    let probe_rect = compute_detail_modal_rect(frame.area(), width_pct, height_pct, 1);
-    let probe_inner_w = probe_rect.width.saturating_sub(2).max(1);
-    let total_rows = lines_wrapped_height(&lines, probe_inner_w);
-    let rect = compute_detail_modal_rect(frame.area(), width_pct, height_pct, total_rows);
-
-    // Reserve 2 rows for borders + 1 row for pinned footer
-    let body_height = rect.height.saturating_sub(3).max(1);
-    let max_scroll = total_rows.saturating_sub(body_height);
-    let clamped_scroll = scroll.min(max_scroll);
-
-    let size_label = match height_pct {
-        Some(h) => format!("{width_pct}%×{h}%"),
-        None => format!("{width_pct}%×fit"),
-    };
-    let scroll_cue = if max_scroll > 0 {
-        let up = if clamped_scroll > 0 { "↑" } else { " " };
-        let down = if clamped_scroll < max_scroll {
-            "↓"
-        } else {
-            " "
-        };
-        format!(
-            " {up}{down} {}/{} · {size_label} ",
-            clamped_scroll.saturating_add(1),
-            max_scroll.saturating_add(1),
-        )
-    } else {
-        format!(" {size_label} ")
-    };
-
-    let block = Block::default()
-        .title(" Repository Details ")
-        .title_top(Line::from(Span::styled(scroll_cue, theme::muted())).right_aligned())
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(theme::modal_border());
-
-    frame.render_widget(Clear, rect);
-    let inner = block.inner(rect);
-    frame.render_widget(block, rect);
-
-    let chunks = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([Constraint::Min(1), Constraint::Length(1)])
-        .split(inner);
-
-    let body = Paragraph::new(lines)
-        .wrap(Wrap { trim: true })
-        .scroll((clamped_scroll, 0));
-    frame.render_widget(body, chunks[0]);
-
-    let footer = Paragraph::new(Line::from(vec![
-        Span::styled("[j/k] ", theme::key_hint()),
-        Span::raw("Scroll  "),
-        Span::styled("[ / ] ", theme::key_hint()),
-        Span::raw("Width  "),
-        Span::styled("[-/+] ", theme::key_hint()),
-        Span::raw("Height  "),
-        Span::styled("[0] ", theme::key_hint()),
-        Span::raw("Reset  "),
-        Span::styled("[Esc/q] ", theme::key_hint()),
-        Span::raw("Close"),
-    ]));
-    frame.render_widget(footer, chunks[1]);
-}
-
 #[cfg(test)]
 mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
     use super::*;
+    use crate::app::TriState;
     use crate::app::{ListCheckbox, PushProgress};
     use crate::domain::{RateLimit, Repository, StarList};
 
@@ -1325,7 +627,7 @@ mod tests {
 
     #[test]
     fn help_modal_alignment_title_and_sidebar_wording() {
-        let lines = build_help_lines();
+        let lines = help::build_help_lines();
         let mut description_cols = Vec::new();
         let mut full_text = String::new();
 
@@ -1409,5 +711,32 @@ mod tests {
         });
         terminal.draw(|f| render(f, &state)).expect("draw");
         assert!(buffer_text(&terminal).contains("ratatui/ratatui"));
+    }
+
+    #[test]
+    fn list_detail_modal_handles_virtual_view_and_long_description() {
+        let mut state = AppState::new();
+        state.selected_sidebar = 0; // "All Starred" virtual view
+        state.modal = ModalState::ListDetail { scroll: 0 };
+
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).expect("terminal");
+        terminal.draw(|f| render(f, &state)).expect("draw");
+        let text = buffer_text(&terminal);
+        assert!(text.contains("All Starred"));
+
+        // Long description with non-zero scroll should never panic even on compact terminals
+        state.modal = ModalState::ListDetail { scroll: 99 };
+        let mut compact = Terminal::new(TestBackend::new(40, 12)).expect("compact");
+        compact.draw(|f| render(f, &state)).expect("draw compact");
+    }
+
+    #[test]
+    fn repo_detail_modal_clamps_gracefully_on_tiny_terminals() {
+        for (w, h) in [(10, 6), (20, 8), (40, 12), (120, 40)] {
+            let area = Rect::new(0, 0, w, h);
+            let rect = compute_detail_modal_rect(area, 95, Some(95), 40);
+            assert!(rect.x + rect.width <= area.width);
+            assert!(rect.y + rect.height <= area.height);
+        }
     }
 }
