@@ -101,3 +101,20 @@ pub fn modal_border() -> Style {
         .fg(Color::Cyan)
         .add_modifier(Modifier::BOLD)
 }
+
+/// Highlighted bottom ribbon style for Selection Mode.
+#[must_use]
+pub fn selection_ribbon() -> Style {
+    Style::default()
+        .bg(Color::Cyan)
+        .fg(Color::Black)
+        .add_modifier(Modifier::BOLD)
+}
+
+/// Highlighted bottom ribbon style for Unsaved Order actions.
+#[must_use]
+pub fn unsaved_ribbon_hint() -> Style {
+    Style::default()
+        .fg(Color::Yellow)
+        .add_modifier(Modifier::BOLD)
+}
