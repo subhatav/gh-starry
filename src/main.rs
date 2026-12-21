@@ -12,7 +12,7 @@ use ratatui::backend::CrosstermBackend;
 use tokio::sync::mpsc;
 
 use gh_starry::app::{Action, AppState, Effect, ModalState, PaneFocus, update};
-use gh_starry::github::{GitHubClient, resolve_token};
+use gh_starry::github::{GitHubClient, execute_reorder_push, resolve_token};
 use gh_starry::ui;
 
 struct TerminalGuard {
@@ -63,11 +63,21 @@ fn map_key_to_action(key: KeyEvent, state: &AppState) -> Option<Action> {
             KeyCode::Char(ch) => Some(Action::ModalChar(ch)),
             _ => None,
         },
-        ModalState::ConfirmDeleteList { .. } => match key.code {
+        ModalState::ConfirmDeleteList { .. }
+        | ModalState::ConfirmPush { .. }
+        | ModalState::ConfirmQuit { .. } => match key.code {
             KeyCode::Enter | KeyCode::Char('y' | 'Y') => Some(Action::ModalConfirm),
             KeyCode::Esc | KeyCode::Char('n' | 'N' | 'q') => Some(Action::ModalCancel),
             _ => None,
         },
+        ModalState::SortPicker { .. } => match key.code {
+            KeyCode::Char('j') | KeyCode::Down => Some(Action::ModalMoveDown),
+            KeyCode::Char('k') | KeyCode::Up => Some(Action::ModalMoveUp),
+            KeyCode::Enter => Some(Action::ModalConfirm),
+            KeyCode::Esc | KeyCode::Char('q') => Some(Action::ModalCancel),
+            _ => None,
+        },
+        ModalState::PushInProgress(_) => None,
         ModalState::ManageLists { .. } => match key.code {
             KeyCode::Char('j') | KeyCode::Down => Some(Action::ModalMoveDown),
             KeyCode::Char('k') | KeyCode::Up => Some(Action::ModalMoveUp),
@@ -94,6 +104,12 @@ fn map_key_to_action(key: KeyEvent, state: &AppState) -> Option<Action> {
                 Some(Action::OpenDeleteListModal)
             }
             KeyCode::Char('m') => Some(Action::OpenManageListsModal),
+            KeyCode::Char('s') => Some(Action::OpenSortPicker),
+            KeyCode::Char('S') => Some(Action::ReverseOrder),
+            KeyCode::Char('J') => Some(Action::MoveRepoDown),
+            KeyCode::Char('K') => Some(Action::MoveRepoUp),
+            KeyCode::Char('u') => Some(Action::UndoOrder),
+            KeyCode::Char('P') => Some(Action::OpenPushConfirm),
             KeyCode::Char('r') => Some(Action::Refresh),
             KeyCode::Char('q') => Some(Action::Quit),
             _ => None,
@@ -166,6 +182,24 @@ fn dispatch_effects(
                         updated: succeeded,
                         error: failure,
                     });
+                });
+            }
+            Effect::PushListOrder {
+                list_id,
+                list_name,
+                moves,
+                delay_ms,
+            } => {
+                tokio::spawn(async move {
+                    execute_reorder_push(
+                        client_clone,
+                        list_id,
+                        list_name,
+                        moves,
+                        delay_ms,
+                        tx_clone,
+                    )
+                    .await;
                 });
             }
         }

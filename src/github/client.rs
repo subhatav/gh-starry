@@ -243,6 +243,49 @@ impl GitHubClient {
         Ok((repos, latest_rate_limit))
     }
 
+    /// Fetches all repository IDs for a single Star List (fast targeted refresh after push).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GitHubError`] on network, HTTP, or GraphQL failures.
+    pub async fn fetch_single_list_items(
+        &self,
+        list_id: &str,
+    ) -> Result<(Vec<String>, Option<RateLimit>), GitHubError> {
+        let mut repo_ids = Vec::new();
+        let mut cursor: Option<String> = None;
+        let mut latest_rate_limit: Option<RateLimit>;
+
+        loop {
+            let data: ListItemsPageData = self
+                .execute(
+                    FETCH_LIST_ITEMS_QUERY,
+                    json!({ "listId": list_id, "itemsCursor": cursor }),
+                )
+                .await?;
+            latest_rate_limit = Some(map_rate_limit(data.rate_limit));
+
+            let Some(wrapper) = data.node else {
+                break;
+            };
+            repo_ids.extend(
+                wrapper
+                    .items
+                    .nodes
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|item| item.id),
+            );
+            if wrapper.items.page_info.has_next_page {
+                cursor = wrapper.items.page_info.end_cursor;
+            } else {
+                break;
+            }
+        }
+
+        Ok((repo_ids, latest_rate_limit))
+    }
+
     /// Updates the complete set of Star Lists for a single repository item.
     ///
     /// Callers MUST pass all preserved Star List IDs for this repository to avoid removing it from

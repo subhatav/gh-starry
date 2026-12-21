@@ -1,9 +1,10 @@
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph};
+use ratatui::widgets::{Block, Borders, Clear, Gauge, List, ListItem, ListState, Paragraph};
 
 use crate::app::{AppState, ModalState, TriState};
+use crate::domain::SortMode;
 use crate::ui::theme;
 
 /// Renders the active modal overlay centered over the TUI, if any.
@@ -125,6 +126,150 @@ pub fn render(frame: &mut Frame, state: &AppState) {
                 Span::raw("Cancel"),
             ]));
             frame.render_widget(hints, chunks[1]);
+        }
+        ModalState::SortPicker { selected } => {
+            let area = centered_rect(44, 11, frame.area());
+            frame.render_widget(Clear, area);
+            let chunks = Layout::default()
+                .direction(Direction::Vertical)
+                .constraints([Constraint::Min(5), Constraint::Length(1)])
+                .margin(1)
+                .split(area);
+            frame.render_widget(
+                Block::default()
+                    .title(" Sort Star List ")
+                    .borders(Borders::ALL)
+                    .border_style(theme::modal_border()),
+                area,
+            );
+            let items: Vec<ListItem> = SortMode::ALL
+                .iter()
+                .map(|m| ListItem::new(Line::from(m.label())))
+                .collect();
+            let mut list_state = ListState::default();
+            list_state.select(Some(*selected));
+            let list = List::new(items)
+                .highlight_style(theme::highlight_focused())
+                .highlight_symbol("▸ ");
+            frame.render_stateful_widget(list, chunks[0], &mut list_state);
+            let hints = Paragraph::new(Line::from(vec![
+                Span::styled("[j/k] ", theme::key_hint()),
+                Span::raw("Nav  "),
+                Span::styled("[Enter] ", theme::key_hint()),
+                Span::raw("Apply  "),
+                Span::styled("[Esc] ", theme::key_hint()),
+                Span::raw("Cancel"),
+            ]));
+            frame.render_widget(hints, chunks[1]);
+        }
+        ModalState::ConfirmPush {
+            list_name,
+            moves,
+            total_api_calls,
+            ..
+        } => {
+            let area = centered_rect(58, 10, frame.area());
+            frame.render_widget(Clear, area);
+            let rate_line = match &state.rate_limit {
+                Some(rl) if *total_api_calls >= rl.remaining as usize => Line::from(Span::styled(
+                    format!(
+                        "WARNING: {total_api_calls} calls >= remaining rate limit ({})",
+                        rl.remaining
+                    ),
+                    theme::error_style(),
+                )),
+                Some(rl) => Line::from(Span::styled(
+                    format!("Rate limit remaining: {}/{}", rl.remaining, rl.limit),
+                    theme::muted(),
+                )),
+                None => Line::from(Span::styled(
+                    "Rate limit remaining: unknown",
+                    theme::muted(),
+                )),
+            };
+            let lines = vec![
+                Line::from(""),
+                Line::from(format!("Push new order for [{list_name}] to GitHub.com?")),
+                Line::from(format!(
+                    "{} repo(s) to move = {total_api_calls} API calls",
+                    moves.len()
+                )),
+                rate_line,
+                Line::from(""),
+                Line::from(vec![
+                    Span::styled("[Enter] ", theme::success_style()),
+                    Span::raw("Confirm Push   "),
+                    Span::styled("[Esc] ", theme::key_hint()),
+                    Span::raw("Cancel"),
+                ]),
+            ];
+            let widget = Paragraph::new(lines).block(
+                Block::default()
+                    .title(" Confirm Push Order ")
+                    .borders(Borders::ALL)
+                    .border_style(theme::modal_border()),
+            );
+            frame.render_widget(widget, area);
+        }
+        ModalState::PushInProgress(progress) => {
+            let area = centered_rect(58, 8, frame.area());
+            frame.render_widget(Clear, area);
+            let chunks = Layout::default()
+                .direction(Direction::Vertical)
+                .constraints([Constraint::Length(2), Constraint::Length(3)])
+                .margin(1)
+                .split(area);
+            frame.render_widget(
+                Block::default()
+                    .title(format!(" Pushing [{}] ", progress.list_name))
+                    .borders(Borders::ALL)
+                    .border_style(theme::loading_style()),
+                area,
+            );
+            let info = Paragraph::new(format!(
+                "Moving ({}/{}): {}",
+                progress.completed, progress.total, progress.current_repo
+            ));
+            frame.render_widget(info, chunks[0]);
+            #[allow(clippy::cast_precision_loss)]
+            let ratio = if progress.total == 0 {
+                1.0
+            } else {
+                (progress.completed as f64 / progress.total as f64).clamp(0.0, 1.0)
+            };
+            let gauge = Gauge::default()
+                .gauge_style(theme::loading_style())
+                .ratio(ratio)
+                .label(format!("{}/{}", progress.completed, progress.total));
+            frame.render_widget(gauge, chunks[1]);
+        }
+        ModalState::ConfirmQuit { dirty_count } => {
+            let area = centered_rect(54, 9, frame.area());
+            frame.render_widget(Clear, area);
+            let lines = vec![
+                Line::from(""),
+                Line::from(format!(
+                    "You have {dirty_count} Star List(s) with unpushed local order."
+                )),
+                Line::from(Span::styled(
+                    "Quitting now will discard all unpushed reorders.",
+                    theme::muted(),
+                )),
+                Line::from(""),
+                Line::from(vec![
+                    Span::styled("[Enter/y] ", theme::error_style()),
+                    Span::raw("Discard & Quit   "),
+                    Span::styled("[Esc/n] ", theme::key_hint()),
+                    Span::raw("Stay"),
+                ]),
+            ];
+            let widget = Paragraph::new(lines).block(
+                Block::default()
+                    .title(" Unsaved Order Changes ")
+                    .borders(Borders::ALL)
+                    .border_style(theme::error_style()),
+            );
+            frame.render_widget(widget, area);
         }
     }
 }

@@ -26,8 +26,20 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
             format!(" Uncategorized ({}){selected_suffix} ", visible.len())
         }
         SidebarEntry::List(idx) => {
-            let name = state.lists.get(idx).map_or("List", |l| l.name.as_str());
-            format!(" [{name}] ({}){selected_suffix} ", visible.len())
+            if let Some(list) = state.lists.get(idx) {
+                let dirty_suffix = if state.is_list_dirty(&list.id) {
+                    " *unsaved order"
+                } else {
+                    ""
+                };
+                format!(
+                    " [{}] ({}){dirty_suffix}{selected_suffix} ",
+                    list.name,
+                    visible.len()
+                )
+            } else {
+                format!(" [List] ({}){selected_suffix} ", visible.len())
+            }
         }
     };
 

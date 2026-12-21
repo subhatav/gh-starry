@@ -30,11 +30,16 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
             SidebarEntry::AllStars => format!("All Stars ({count})"),
             SidebarEntry::Uncategorized => format!("Uncategorized ({count})"),
             SidebarEntry::List(list_idx) => {
-                let name = state
-                    .lists
-                    .get(list_idx)
-                    .map_or("Unknown", |l| l.name.as_str());
-                format!("{name} ({count})")
+                if let Some(list) = state.lists.get(list_idx) {
+                    let dirty = if state.is_list_dirty(&list.id) {
+                        "* "
+                    } else {
+                        ""
+                    };
+                    format!("{dirty}{} ({count})", list.name)
+                } else {
+                    format!("Unknown ({count})")
+                }
             }
         };
         items.push(ListItem::new(Line::from(label)));
