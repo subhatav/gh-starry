@@ -10,6 +10,7 @@ use crate::ui::theme;
 /// Pure view-model representing the active bottom keybinding ribbon mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RibbonContext {
+    SelectionAndUnsaved { count: usize },
     SelectionMode { count: usize },
     UnsavedOrder,
     ViewsFocused,
@@ -21,20 +22,24 @@ impl RibbonContext {
     /// Derives the active bottom ribbon context solely from `AppState`.
     #[must_use]
     pub fn from_state(state: &AppState) -> Self {
-        if !state.selected_repo_ids.is_empty() {
-            return Self::SelectionMode {
-                count: state.selected_repo_ids.len(),
+        let selected_count = state.selected_repo_ids.len();
+        let is_dirty = state.active_list_is_dirty();
+
+        if selected_count > 0 && is_dirty {
+            return Self::SelectionAndUnsaved {
+                count: selected_count,
             };
         }
-
-        let active_entry = state.active_sidebar_entry();
-        if let SidebarEntry::List(idx) = active_entry
-            && let Some(list) = state.lists.get(idx)
-            && state.is_list_dirty(&list.id)
-        {
+        if selected_count > 0 {
+            return Self::SelectionMode {
+                count: selected_count,
+            };
+        }
+        if is_dirty {
             return Self::UnsavedOrder;
         }
 
+        let active_entry = state.active_sidebar_entry();
         match state.focus {
             PaneFocus::Lists => match active_entry {
                 SidebarEntry::List(_) => Self::ListsFocused,
@@ -47,21 +52,46 @@ impl RibbonContext {
     }
 }
 
+#[allow(clippy::too_many_lines)]
 fn build_ribbon_line(ctx: RibbonContext) -> Line<'static> {
     match ctx {
-        RibbonContext::SelectionMode { count } => Line::from(Span::styled(
-            format!(" {count} selected | [m] Assign to Lists  [Space] Toggle  [Esc] Clear "),
-            theme::selection_ribbon(),
-        )),
-        RibbonContext::UnsavedOrder => Line::from(vec![
-            Span::styled(" UNSAVED ORDER ", theme::unsaved_ribbon_hint()),
-            Span::raw("| "),
+        RibbonContext::SelectionAndUnsaved { .. } => Line::from(vec![
+            Span::styled(" [m] ", theme::key_hint()),
+            Span::raw("Assign "),
+            Span::styled("[Esc] ", theme::key_hint()),
+            Span::raw("Clear "),
             Span::styled("[p] ", theme::unsaved_ribbon_hint()),
-            Span::raw("Push Order "),
+            Span::raw("Push "),
             Span::styled("[u] ", theme::unsaved_ribbon_hint()),
             Span::raw("Undo "),
-            Span::styled("[Alt+↑/↓] ", theme::key_hint()),
+            Span::styled("[Enter/i] ", theme::key_hint()),
+            Span::raw("Detail "),
+            Span::styled("[?] ", theme::key_hint()),
+            Span::raw("Help"),
+        ]),
+        RibbonContext::SelectionMode { .. } => Line::from(vec![
+            Span::styled(" [m] ", theme::key_hint()),
+            Span::raw("Assign "),
+            Span::styled("[Space] ", theme::key_hint()),
+            Span::raw("Toggle "),
+            Span::styled("[Esc] ", theme::key_hint()),
+            Span::raw("Clear "),
+            Span::styled("[Enter/i] ", theme::key_hint()),
+            Span::raw("Detail "),
+            Span::styled("[o] ", theme::key_hint()),
+            Span::raw("Open "),
+            Span::styled("[?] ", theme::key_hint()),
+            Span::raw("Help"),
+        ]),
+        RibbonContext::UnsavedOrder => Line::from(vec![
+            Span::styled(" [p] ", theme::unsaved_ribbon_hint()),
+            Span::raw("Push "),
+            Span::styled("[u] ", theme::unsaved_ribbon_hint()),
+            Span::raw("Undo "),
+            Span::styled(theme::reorder_ribbon_hint(), theme::key_hint()),
             Span::raw("Reorder "),
+            Span::styled("[Enter/i] ", theme::key_hint()),
+            Span::raw("Detail "),
             Span::styled("[s] ", theme::key_hint()),
             Span::raw("Sort "),
             Span::styled("[v] ", theme::key_hint()),
@@ -89,7 +119,7 @@ fn build_ribbon_line(ctx: RibbonContext) -> Line<'static> {
             Span::styled(" [n] ", theme::key_hint()),
             Span::raw("New "),
             Span::styled("[c] ", theme::key_hint()),
-            Span::raw("Rename "),
+            Span::raw("Edit "),
             Span::styled("[d] ", theme::key_hint()),
             Span::raw("Delete "),
             Span::styled("[Tab/Enter] ", theme::key_hint()),
@@ -108,7 +138,7 @@ fn build_ribbon_line(ctx: RibbonContext) -> Line<'static> {
             Span::raw("Select "),
             Span::styled("[m] ", theme::key_hint()),
             Span::raw("Lists "),
-            Span::styled("[Alt+↑/↓] ", theme::key_hint()),
+            Span::styled(theme::reorder_ribbon_hint(), theme::key_hint()),
             Span::raw("Reorder "),
             Span::styled("[s] ", theme::key_hint()),
             Span::raw("Sort "),
@@ -295,6 +325,7 @@ mod tests {
             id: "L1".to_owned(),
             name: "Rust".to_owned(),
             description: None,
+            is_private: false,
             repo_ids: vec!["R1".to_owned(), "R2".to_owned()],
         });
 
@@ -329,16 +360,16 @@ mod tests {
             RibbonContext::UnsavedOrder
         );
 
-        // 5. SelectionMode takes highest precedence over UnsavedOrder
+        // 5. Combined SelectionAndUnsaved when both are active
         state.selected_repo_ids.insert("R1".to_owned());
         state.selected_repo_ids.insert("R2".to_owned());
         assert_eq!(
             RibbonContext::from_state(&state),
-            RibbonContext::SelectionMode { count: 2 }
+            RibbonContext::SelectionAndUnsaved { count: 2 }
         );
 
-        // Render SelectionMode on a narrow 60-col terminal without panic
-        let backend = TestBackend::new(60, 6);
+        // Render SelectionAndUnsaved on a narrow 80-col terminal without panic, keeping [Enter/i] visible
+        let backend = TestBackend::new(80, 6);
         let mut terminal = Terminal::new(backend).expect("test backend");
         terminal
             .draw(|f| render(f, f.area(), &state, state.selected_repository()))
@@ -350,8 +381,10 @@ mod tests {
             .iter()
             .map(ratatui::buffer::Cell::symbol)
             .collect();
-        assert!(text.contains("2 selected"));
         assert!(text.contains("[m] Assign"));
+        assert!(text.contains("[p] Push"));
+        assert!(text.contains("[u] Undo"));
+        assert!(text.contains("[Enter/i] Detail"));
     }
 
     #[test]
@@ -361,6 +394,7 @@ mod tests {
             id: "L1".to_owned(),
             name: "Rust".to_owned(),
             description: None,
+            is_private: false,
             repo_ids: vec!["R1".to_owned(), "R2".to_owned()],
         });
         state.selected_sidebar = 2;
@@ -372,7 +406,7 @@ mod tests {
 
         assert_eq!(
             RibbonContext::from_state(&state),
-            RibbonContext::SelectionMode { count: 1 }
+            RibbonContext::SelectionAndUnsaved { count: 1 }
         );
         state.selected_repo_ids.clear();
         assert_eq!(

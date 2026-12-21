@@ -1,11 +1,13 @@
 use crate::app::action::Effect;
 use crate::app::state::{AppState, ListCheckbox, ModalState, PushProgress, Toast, TriState};
-use crate::app::update::{
-    DEFAULT_PUSH_PACING_MS, apply_sort_to_active_list, build_export_sections,
-    compute_batch_membership_updates,
+use crate::domain::{SortMode, sort_repo_ids};
+use crate::export::{
+    ExportFormat, ExportRepo, ExportScope, ExportSection, export_json, export_markdown,
 };
-use crate::domain::SortMode;
-use crate::export::{ExportFormat, export_json, export_markdown};
+
+/// Conservative default pacing delay (ms) between sequential `updateUserListsForItem` calls,
+/// empirically validated above the `100ms` deterministic floor in Feature 001's spike.
+pub const DEFAULT_PUSH_PACING_MS: u64 = 250;
 
 pub(super) fn open_manage_lists_modal(state: &mut AppState) {
     if state.mutation_in_flight {
@@ -80,11 +82,6 @@ pub(super) fn handle_modal_char(state: &mut AppState, ch: char) {
             name,
             validation_error,
         }
-        | ModalState::RenameList {
-            name,
-            validation_error,
-            ..
-        }
         | ModalState::Export {
             path: name,
             validation_error,
@@ -99,6 +96,23 @@ pub(super) fn handle_modal_char(state: &mut AppState, ch: char) {
             name.push(ch);
             *validation_error = None;
         }
+        ModalState::EditList {
+            name,
+            description,
+            focused_field,
+            validation_error,
+            ..
+        } => match focused_field {
+            crate::app::EditListField::Name => {
+                name.push(ch);
+                *validation_error = None;
+            }
+            crate::app::EditListField::Description => {
+                description.push(ch);
+                *validation_error = None;
+            }
+            crate::app::EditListField::Privacy => {}
+        },
         _ => {}
     }
 }
@@ -108,11 +122,6 @@ pub(super) fn handle_modal_backspace(state: &mut AppState) {
         ModalState::CreateList {
             name,
             validation_error,
-        }
-        | ModalState::RenameList {
-            name,
-            validation_error,
-            ..
         }
         | ModalState::Export {
             path: name,
@@ -128,6 +137,23 @@ pub(super) fn handle_modal_backspace(state: &mut AppState) {
             name.pop();
             *validation_error = None;
         }
+        ModalState::EditList {
+            name,
+            description,
+            focused_field,
+            validation_error,
+            ..
+        } => match focused_field {
+            crate::app::EditListField::Name => {
+                name.pop();
+                *validation_error = None;
+            }
+            crate::app::EditListField::Description => {
+                description.pop();
+                *validation_error = None;
+            }
+            crate::app::EditListField::Privacy => {}
+        },
         _ => {}
     }
 }
@@ -149,30 +175,51 @@ pub(super) fn handle_modal_confirm(state: &mut AppState) -> Vec<Effect> {
             state.toast = Some(Toast::info(format!("Creating list \"{trimmed}\"...")));
             vec![Effect::CreateList { name: trimmed }]
         }
-        ModalState::RenameList {
+        ModalState::EditList {
             list_id,
             original_name,
+            original_description,
+            original_is_private,
             name,
+            description,
+            is_private,
+            focused_field,
             ..
         } => {
-            let trimmed = name.trim().to_owned();
-            if trimmed.is_empty() {
-                state.modal = ModalState::RenameList {
+            let trimmed_name = name.trim().to_owned();
+            if trimmed_name.is_empty() {
+                state.modal = ModalState::EditList {
                     list_id,
                     original_name,
+                    original_description,
+                    original_is_private,
                     name,
+                    description,
+                    is_private,
+                    focused_field,
                     validation_error: Some("List name cannot be empty.".to_owned()),
                 };
                 return Vec::new();
             }
-            if trimmed == original_name {
+            let trimmed_desc = description.trim().to_owned();
+            if trimmed_name == original_name
+                && trimmed_desc == original_description
+                && is_private == original_is_private
+            {
                 return Vec::new();
             }
+            let description_opt = if trimmed_desc.is_empty() {
+                None
+            } else {
+                Some(trimmed_desc)
+            };
             state.mutation_in_flight = true;
-            state.toast = Some(Toast::info(format!("Renaming list to \"{trimmed}\"...")));
-            vec![Effect::RenameList {
+            state.toast = Some(Toast::info(format!("Updating list \"{trimmed_name}\"...")));
+            vec![Effect::UpdateList {
                 list_id,
-                name: trimmed,
+                name: trimmed_name,
+                description: description_opt,
+                is_private,
             }]
         }
         ModalState::ConfirmDeleteList {
@@ -327,4 +374,98 @@ pub(super) fn handle_modal_confirm(state: &mut AppState) -> Vec<Effect> {
             vec![Effect::ValidateAndSwitchToken { token: trimmed }]
         }
     }
+}
+
+pub(super) fn set_staged_order(
+    state: &mut AppState,
+    list_id: &str,
+    synced: &[String],
+    new_order: Vec<String>,
+) {
+    if new_order == synced {
+        state.staged_orders.remove(list_id);
+    } else {
+        state.staged_orders.insert(list_id.to_owned(), new_order);
+    }
+}
+
+fn build_export_sections(state: &AppState, scope: ExportScope) -> Vec<ExportSection> {
+    match scope {
+        ExportScope::CurrentView => {
+            let title = state.active_view_title();
+            let description = state.active_user_list().and_then(|l| l.description.clone());
+            let repos = state
+                .visible_repos()
+                .into_iter()
+                .map(ExportRepo::from)
+                .collect();
+            vec![ExportSection {
+                title,
+                description,
+                repos,
+            }]
+        }
+        ExportScope::AllLists => state
+            .lists
+            .iter()
+            .map(|list| {
+                let order = state.effective_list_order(list);
+                let repos = order
+                    .iter()
+                    .filter_map(|id| state.repos.iter().find(|r| r.id == *id))
+                    .map(ExportRepo::from)
+                    .collect();
+                ExportSection {
+                    title: list.name.clone(),
+                    description: list.description.clone(),
+                    repos,
+                }
+            })
+            .collect(),
+    }
+}
+
+fn apply_sort_to_active_list(state: &mut AppState, mode: SortMode) {
+    let Some(list) = state.active_user_list().cloned() else {
+        return;
+    };
+    let current = state.effective_list_order(&list).to_vec();
+    let sorted = sort_repo_ids(&current, &state.repos, mode);
+    set_staged_order(state, &list.id, &list.repo_ids, sorted);
+    state.selected_repo = 0;
+    state.toast = Some(Toast::info(format!("Sorted by {}", mode.label())));
+}
+
+/// Computes minimal `(repo_id, final_list_ids)` updates for all target repositories,
+/// strictly preserving `TriState::Indeterminate` lists per repository and skipping unchanged repos.
+#[must_use]
+pub fn compute_batch_membership_updates(
+    state: &AppState,
+    target_repo_ids: &[String],
+    entries: &[ListCheckbox],
+) -> Vec<(String, Vec<String>)> {
+    let mut updates = Vec::new();
+    for repo_id in target_repo_ids {
+        let Some(repo) = state.repos.iter().find(|r| r.id == *repo_id) else {
+            continue;
+        };
+        let mut final_ids = repo.list_ids.clone();
+        for entry in entries {
+            match entry.state {
+                TriState::Checked => {
+                    if !final_ids.iter().any(|id| id == &entry.list_id) {
+                        final_ids.push(entry.list_id.clone());
+                    }
+                }
+                TriState::Unchecked => {
+                    final_ids.retain(|id| id != &entry.list_id);
+                }
+                TriState::Indeterminate => {}
+            }
+        }
+        if final_ids != repo.list_ids {
+            updates.push((repo_id.clone(), final_ids));
+        }
+    }
+    updates
 }

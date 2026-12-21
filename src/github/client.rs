@@ -213,6 +213,7 @@ impl GitHubClient {
                     id: node.id,
                     name: node.name,
                     description: node.description,
+                    is_private: node.is_private,
                     repo_ids,
                 });
             }
@@ -420,11 +421,12 @@ impl GitHubClient {
             id: node.id,
             name: node.name,
             description: node.description,
+            is_private: node.is_private,
             repo_ids: Vec::new(),
         })
     }
 
-    /// Renames an existing GitHub Star List.
+    /// Updates an existing GitHub Star List's name, description, and privacy visibility.
     ///
     /// # Errors
     ///
@@ -433,11 +435,18 @@ impl GitHubClient {
         &self,
         list_id: &str,
         name: &str,
+        description: Option<&str>,
+        is_private: bool,
     ) -> Result<StarList, GitHubError> {
         let data: UpdateUserListData = self
             .execute(
                 UPDATE_USER_LIST_MUTATION,
-                json!({ "listId": list_id, "name": name }),
+                json!({
+                    "listId": list_id,
+                    "name": name,
+                    "description": description.unwrap_or(""),
+                    "isPrivate": is_private,
+                }),
             )
             .await?;
         let node = data
@@ -448,6 +457,7 @@ impl GitHubClient {
             id: node.id,
             name: node.name,
             description: node.description,
+            is_private: node.is_private,
             repo_ids: Vec::new(),
         })
     }
@@ -504,12 +514,14 @@ mod tests {
                 id: "L1".to_owned(),
                 name: "Rust".to_owned(),
                 description: None,
+                is_private: false,
                 repo_ids: vec!["R1".to_owned(), "R2".to_owned()],
             },
             StarList {
                 id: "L2".to_owned(),
                 name: "TUI".to_owned(),
                 description: None,
+                is_private: false,
                 repo_ids: vec!["R2".to_owned()],
             },
         ];

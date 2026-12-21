@@ -4,6 +4,7 @@ pub struct StarList {
     pub id: String,
     pub name: String,
     pub description: Option<String>,
+    pub is_private: bool,
     /// Ordered repository node IDs as returned by GitHub GraphQL.
     pub repo_ids: Vec<String>,
 }

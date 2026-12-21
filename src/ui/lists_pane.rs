@@ -153,6 +153,7 @@ mod tests {
             id: "L1".to_owned(),
             name: "Rust Tools".to_owned(),
             description: None,
+            is_private: false,
             repo_ids: vec!["R1".to_owned()],
         });
         state.selected_sidebar = 2;
@@ -176,6 +177,7 @@ mod tests {
                 id: format!("L{i}"),
                 name: format!("List {i}"),
                 description: None,
+                is_private: false,
                 repo_ids: Vec::new(),
             });
         }
@@ -207,6 +209,7 @@ mod tests {
             id: "L1".to_owned(),
             name: "Rust".to_owned(),
             description: None,
+            is_private: false,
             repo_ids: Vec::new(),
         });
 
