@@ -4,6 +4,7 @@ use ratatui::text::Line;
 use ratatui::widgets::{List, ListItem, ListState, Paragraph};
 
 use crate::app::{AppState, PaneFocus, SidebarEntry};
+use crate::domain::{compute_pagination, format_page_indicator};
 use crate::ui::theme;
 
 /// Renders the split left sidebar:
@@ -47,7 +48,21 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
     frame.render_stateful_widget(views_widget, chunks[0], &mut views_state);
 
     let lists_title = format!(" Lists ({}) ", state.lists.len());
-    let lists_block = theme::rounded_block(&lists_title, sidebar_focused && !in_views);
+    let visible_rows = usize::from(chunks[1].height.saturating_sub(2)).max(1);
+    let selected_list_idx = if in_views {
+        0
+    } else {
+        state.selected_sidebar.saturating_sub(2)
+    };
+    let page_info = compute_pagination(state.lists.len(), selected_list_idx, visible_rows);
+    let available_right = usize::from(chunks[1].width)
+        .saturating_sub(lists_title.chars().count())
+        .saturating_sub(4);
+
+    let mut lists_block = theme::rounded_block(&lists_title, sidebar_focused && !in_views);
+    if let Some(indicator) = format_page_indicator(&page_info, available_right) {
+        lists_block = lists_block.title_top(Line::from(format!(" {indicator} ")).right_aligned());
+    }
 
     if state.lists.is_empty() {
         let empty = Paragraph::new("No lists yet. Press 'n' to create one.")
@@ -57,11 +72,13 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
         return;
     }
 
-    let list_items: Vec<ListItem> = state
-        .lists
+    let page_start = page_info.range_start.saturating_sub(1);
+    let page_end = page_info.range_end.min(state.lists.len());
+    let list_items: Vec<ListItem> = state.lists[page_start..page_end]
         .iter()
         .enumerate()
-        .map(|(list_idx, list)| {
+        .map(|(offset, list)| {
+            let list_idx = page_start + offset;
             let count = state.entry_count(SidebarEntry::List(list_idx));
             let dirty = if state.is_list_dirty(&list.id) {
                 "* "
@@ -74,7 +91,10 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
 
     let mut lists_state = ListState::default();
     if !in_views {
-        lists_state.select(Some(state.selected_sidebar.saturating_sub(2)));
+        let rel = selected_list_idx
+            .saturating_sub(page_start)
+            .min(list_items.len().saturating_sub(1));
+        lists_state.select(Some(rel));
     }
 
     let lists_highlight = if sidebar_focused && !in_views {
@@ -144,5 +164,37 @@ mod tests {
         assert!(text.contains("Views"));
         assert!(text.contains("Lists (1)"));
         assert!(text.contains("Rust Tools (1)"));
+    }
+
+    #[test]
+    fn renders_dynamic_pagination_indicator_and_recalculates_on_resize() {
+        let mut state = AppState::new();
+        for i in 1..=12 {
+            state.lists.push(StarList {
+                id: format!("L{i}"),
+                name: format!("List {i}"),
+                description: None,
+                repo_ids: Vec::new(),
+            });
+        }
+        state.selected_sidebar = 2; // List 1
+
+        // Height 10 -> Views=4, Lists box=6, inner rows=4 -> 3 pages
+        let backend = TestBackend::new(40, 10);
+        let mut terminal = Terminal::new(backend).expect("test backend");
+        terminal
+            .draw(|f| render(f, f.area(), &state))
+            .expect("draw");
+        let text = buffer_text(&terminal);
+        assert!(text.contains("Page 1/3 · 1-4 of 12"));
+
+        // Taller terminal: Height 14 -> Views=4, Lists box=10, inner rows=8 -> 2 pages
+        let backend_tall = TestBackend::new(40, 14);
+        let mut terminal_tall = Terminal::new(backend_tall).expect("test backend");
+        terminal_tall
+            .draw(|f| render(f, f.area(), &state))
+            .expect("draw tall");
+        let text_tall = buffer_text(&terminal_tall);
+        assert!(text_tall.contains("Page 1/2 · 1-8 of 12"));
     }
 }

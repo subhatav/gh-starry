@@ -397,11 +397,12 @@ pub fn render(frame: &mut Frame, state: &AppState) {
             render_repo_detail(frame, state, *scroll);
         }
         ModalState::Help => {
-            let area = centered_rect(68, 23, frame.area());
+            let area = centered_rect(68, 24, frame.area());
             frame.render_widget(Clear, area);
             let lines = vec![
                 Line::from(Span::styled("Navigation", theme::modal_border())),
                 Line::from("  j/k, Up/Down    Move selection"),
+                Line::from("  PgUp / PgDn     Jump up / down one visible page"),
                 Line::from("  Tab, h/l        Switch focus between Lists & Repos"),
                 Line::from("  [ / ]           Shrink / widen left sidebar split"),
                 Line::from("  Enter / i       Open Repo Detail modal (scrollable)"),
