@@ -1,8 +1,8 @@
 # gh-starry
 
 [![CI](https://github.com/subhatav/gh-starry/actions/workflows/ci.yml/badge.svg)](https://github.com/subhatav/gh-starry/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/subhatav/gh-starry?include_prereleases)](https://github.com/subhatav/gh-starry/releases)
 [![CodeQL](https://img.shields.io/badge/CodeQL-enabled-brightgreen.svg)](https://github.com/subhatav/gh-starry/security/code-scanning)
+[![Release](https://img.shields.io/github/v/release/subhatav/gh-starry?include_prereleases)](https://github.com/subhatav/gh-starry/releases)
 [![Ratatui](https://img.shields.io/badge/built%20with-Ratatui-000000.svg)](https://ratatui.rs)
 [![MSRV: 1.88+](https://img.shields.io/badge/rustc-1.88%2B-orange.svg)](Cargo.toml)
 
@@ -10,15 +10,35 @@ A fast, lean Rust TUI for organizing, sorting, and reordering GitHub Star Lists 
 
 ## Features
 
-- **Modern Responsive Layout**: Top status header with `@username`, active mode pills, and responsive rate-limit display above a resizable split of sidebar.
-- **Instant Launch & Dynamic Pagination**: Renders immediately with animated live sync counts and viewport-aware pagination indicators across both panes.
-- **Full Star List Management**: Create, edit (name, description, and visibility), and delete Star Lists, or batch-assign multi-selected repositories with tri-state checkboxes.
-- **Sort & Reorder on GitHub.com**: Sort/reverse by Stars, Updated, Name, Language, or Starred Date, or manually reorder with reset, then push the minimal diff with a live progress bar.
-- **Resizable Repo Detail Modal**: Inspect full wrapped descriptions, styled metadata badges (stars, language, topics, lists), and URLs in a scrollable, resizable modal.
-- **Live Fuzzy Filter & In-TUI Export**: Filter instantaneously across names, descriptions, topics, and languages, and export to Markdown (awesome-list) or JSON.
-- **In-Memory Multi-Account Switcher**: Onboard interactively or hot-swap GitHub tokens on the fly without ever writing credentials to disk. No saving at all.
+- **Responsive TUI Layout**: Resizable sidebar split with a top status header (name, mode pills, rate limit) and a width-aware bottom keybinding ribbon.
+- **Instant Launch & Live Sync**: Opens immediately with animated sync progress, unified semantic status messages, and dynamic viewport pagination.
+- **Unified Star List Forms**: Create and edit Star Lists (name, description, and public/private visibility) in one consistent modal form.
+- **Batch List Assignment**: Multi-select repositories with `Space` and update Star List memberships in bulk using tri-state checkboxes.
+- **Explicit Sorting & Reversing**: Always-visible active order indicator with sorting by Stars, Updated, Name, Language, or Starred Date.
+- **Manual Reorder & Minimal-Diff Push**: Stage repository moves locally, reset anytime with `z`, and push only the minimal diff with a live progress bar.
+- **List & Repo Detail Modals**: Inspect full descriptions, privacy/metadata badges, and URLs in scrollable, interactively resizable modals.
+- **Live Fuzzy Filter**: Narrow down repositories instantaneously across names, descriptions, topics, and languages.
+- **In-TUI Export**: Export the active view or all Star Lists to a Markdown awesome-list or formatted JSON without leaving the terminal.
+- **In-Memory Multi-Account Switcher**: Onboard interactively or hot-swap GitHub tokens on the fly — credentials are never written to disk.
 
 ## Installation
+
+### Option 1: Pre-built Binaries (Recommended)
+
+1. Download your platform archive from [GitHub Releases](https://github.com/subhatav/gh-starry/releases):
+   - **macOS (Apple Silicon)**: `gh-starry-v*-aarch64-apple-darwin.tar.gz`
+   - **macOS (Intel)**: `gh-starry-v*-x86_64-apple-darwin.tar.gz`
+   - **Windows (x86_64)**: `gh-starry-v*-x86_64-pc-windows-msvc.zip`
+2. Extract `gh-starry` (or `gh-starry.exe`) into a directory on your OS `PATH`.
+3. Run it from any terminal:
+
+```sh
+gh-starry
+# or via GitHub CLI (auto-discovers `gh-*` binaries on PATH):
+gh starry
+```
+
+### Option 2: Build from Source
 
 Requires Rust 1.88+ (2024 edition):
 
@@ -26,7 +46,12 @@ Requires Rust 1.88+ (2024 edition):
 git clone https://github.com/subhatav/gh-starry.git
 cd gh-starry
 cargo build --release
-./target/release/gh-starry
+```
+
+Run `./target/release/gh-starry`, or install it to your Cargo `PATH`:
+
+```sh
+cargo install --path .
 ```
 
 ## Authentication
@@ -51,8 +76,8 @@ All single-letter shortcuts are **case-insensitive** in normal mode and non-text
 | `j` / `k` or `↓` / `↑` | Navigate views, lists, or repositories |
 | `PgUp` / `PgDn` or `Ctrl+u` / `Ctrl+d` | Jump up / down one visible page (panes & scrollable modals) |
 | `Tab` or `h` / `l` or `←` / `→` | Switch focus between Sidebar and Repositories |
-| `[` / `]` | Shrink / widen left sidebar split |
-| `Enter` / `i` | Open Repo Detail modal (`+`/`-` resize, `0` reset, `j`/`k` scroll) |
+| `[` / `]` | Shrink / widen sidebar split |
+| `Enter` / `i` | Open List or Repo Details (`[`/`]` width, `-`/`+` height, `0` reset, `j`/`k` scroll) |
 | `/` | Live fuzzy filter (name, description, topics, language) |
 | `Esc` | Clear active filter or multi-selection |
 
@@ -69,7 +94,7 @@ All single-letter shortcuts are **case-insensitive** in normal mode and non-text
 | Key | Action |
 |---|---|
 | `s` / `v` | Open sort picker / Reverse current list order (staged) |
-| `Opt+↑` / `Opt+↓` *(macOS)* · `Alt+↑` / `Alt+↓` | Move repository up / down in staged list order |
+| `Opt+↑` / `Opt+↓` · `Alt+↑` / `Alt+↓` | Move repository up / down in staged list order |
 | `z` | Reset staged order changes for the active list |
 | `p` | Push staged order to GitHub.com (with confirmation & progress bar) |
 
