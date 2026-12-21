@@ -92,7 +92,13 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
         }
     };
 
+    let user_span = match &state.viewer_login {
+        Some(login) => Span::styled(format!("@{login} | "), theme::key_hint()),
+        None => Span::raw(""),
+    };
+
     let footer = Paragraph::new(Line::from(vec![
+        user_span,
         Span::styled("[j/k] ", theme::key_hint()),
         Span::raw("Nav "),
         Span::styled("[Tab] ", theme::key_hint()),

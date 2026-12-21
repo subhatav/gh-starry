@@ -57,7 +57,9 @@ fn map_key_to_action(key: KeyEvent, state: &AppState) -> Option<Action> {
     }
 
     match &state.modal {
-        ModalState::CreateList { .. } | ModalState::RenameList { .. } => match key.code {
+        ModalState::CreateList { .. }
+        | ModalState::RenameList { .. }
+        | ModalState::AccountAuth { .. } => match key.code {
             KeyCode::Enter => Some(Action::ModalConfirm),
             KeyCode::Esc => Some(Action::ModalCancel),
             KeyCode::Backspace => Some(Action::ModalBackspace),
@@ -124,6 +126,7 @@ fn map_key_to_action(key: KeyEvent, state: &AppState) -> Option<Action> {
             KeyCode::Char('/') => Some(Action::StartFilter),
             KeyCode::Char('e') => Some(Action::OpenExportModal),
             KeyCode::Char('o') => Some(Action::OpenSelectedInBrowser),
+            KeyCode::Char('A') => Some(Action::OpenAccountModal),
             KeyCode::Char('?') => Some(Action::ToggleHelp),
             KeyCode::Char('n') if state.focus == PaneFocus::Lists => {
                 Some(Action::OpenCreateListModal)
@@ -148,89 +151,42 @@ fn map_key_to_action(key: KeyEvent, state: &AppState) -> Option<Action> {
     }
 }
 
+enum RuntimeMsg {
+    Action(Action),
+    ClientSwapped { client: GitHubClient, login: String },
+}
+
+#[allow(clippy::too_many_lines)]
 fn dispatch_effects(
     effects: Vec<Effect>,
-    client: &GitHubClient,
-    tx: &mpsc::UnboundedSender<Action>,
+    client: Option<&GitHubClient>,
+    tx: &mpsc::UnboundedSender<RuntimeMsg>,
 ) {
     for effect in effects {
-        let client_clone = client.clone();
         let tx_clone = tx.clone();
         match effect {
-            Effect::FetchAll => {
+            Effect::ValidateAndSwitchToken { token } => {
                 tokio::spawn(async move {
-                    let action = match client_clone.fetch_all().await {
-                        Ok(snapshot) => Action::SyncSucceeded(snapshot),
-                        Err(err) => Action::SyncFailed(err.to_string()),
-                    };
-                    let _ = tx_clone.send(action);
-                });
-            }
-            Effect::CreateList { name } => {
-                tokio::spawn(async move {
-                    let action = match client_clone.create_user_list(&name).await {
-                        Ok(list) => Action::ListCreated(list),
-                        Err(err) => Action::MutationFailed(err.to_string()),
-                    };
-                    let _ = tx_clone.send(action);
-                });
-            }
-            Effect::RenameList { list_id, name } => {
-                tokio::spawn(async move {
-                    let action = match client_clone.update_user_list(&list_id, &name).await {
-                        Ok(list) => Action::ListRenamed(list),
-                        Err(err) => Action::MutationFailed(err.to_string()),
-                    };
-                    let _ = tx_clone.send(action);
-                });
-            }
-            Effect::DeleteList { list_id } => {
-                tokio::spawn(async move {
-                    let action = match client_clone.delete_user_list(&list_id).await {
-                        Ok(()) => Action::ListDeleted(list_id),
-                        Err(err) => Action::MutationFailed(err.to_string()),
-                    };
-                    let _ = tx_clone.send(action);
-                });
-            }
-            Effect::UpdateRepoMemberships { updates } => {
-                tokio::spawn(async move {
-                    let mut succeeded = Vec::new();
-                    let mut failure = None;
-                    for (repo_id, list_ids) in updates {
-                        match client_clone
-                            .update_user_lists_for_item(&repo_id, &list_ids)
-                            .await
-                        {
-                            Ok(confirmed) => succeeded.push((repo_id, confirmed)),
-                            Err(err) => {
-                                failure = Some(err.to_string());
-                                break;
+                    match GitHubClient::new(&token) {
+                        Ok(candidate) => match candidate.fetch_viewer_login().await {
+                            Ok(login) => {
+                                let _ = tx_clone.send(RuntimeMsg::ClientSwapped {
+                                    client: candidate,
+                                    login,
+                                });
                             }
+                            Err(err) => {
+                                let _ = tx_clone.send(RuntimeMsg::Action(
+                                    Action::AccountAuthFailed(err.to_string()),
+                                ));
+                            }
+                        },
+                        Err(err) => {
+                            let _ = tx_clone.send(RuntimeMsg::Action(Action::AccountAuthFailed(
+                                err.to_string(),
+                            )));
                         }
                     }
-                    let _ = tx_clone.send(Action::BatchMembershipsCompleted {
-                        updated: succeeded,
-                        error: failure,
-                    });
-                });
-            }
-            Effect::PushListOrder {
-                list_id,
-                list_name,
-                moves,
-                delay_ms,
-            } => {
-                tokio::spawn(async move {
-                    execute_reorder_push(
-                        client_clone,
-                        list_id,
-                        list_name,
-                        moves,
-                        delay_ms,
-                        tx_clone,
-                    )
-                    .await;
                 });
             }
             Effect::ExportToFile { path, content } => {
@@ -242,16 +198,114 @@ fn dispatch_effects(
                     })
                     .await
                     .unwrap_or_else(|err| Err(err.to_string()));
-                    let _ = tx_clone.send(Action::ExportCompleted(result));
+                    let _ = tx_clone.send(RuntimeMsg::Action(Action::ExportCompleted(result)));
                 });
             }
             Effect::OpenInBrowser { url } => {
                 tokio::spawn(async move {
                     let result = open_url_in_browser(&url).map(|()| url);
-                    let _ = tx_clone.send(Action::BrowserOpenCompleted(result));
+                    let _ = tx_clone.send(RuntimeMsg::Action(Action::BrowserOpenCompleted(result)));
                 });
             }
+            github_effect => {
+                let Some(client_clone) = client.cloned() else {
+                    let _ = tx_clone.send(RuntimeMsg::Action(Action::MutationFailed(
+                        "Not authenticated. Press `A` to enter a GitHub token.".to_owned(),
+                    )));
+                    continue;
+                };
+                dispatch_github_effect(github_effect, client_clone, tx_clone);
+            }
         }
+    }
+}
+
+fn dispatch_github_effect(
+    effect: Effect,
+    client_clone: GitHubClient,
+    tx_clone: mpsc::UnboundedSender<RuntimeMsg>,
+) {
+    match effect {
+        Effect::FetchAll => {
+            tokio::spawn(async move {
+                let action = match client_clone.fetch_all().await {
+                    Ok(snapshot) => Action::SyncSucceeded(snapshot),
+                    Err(err) => Action::SyncFailed(err.to_string()),
+                };
+                let _ = tx_clone.send(RuntimeMsg::Action(action));
+            });
+        }
+        Effect::CreateList { name } => {
+            tokio::spawn(async move {
+                let action = match client_clone.create_user_list(&name).await {
+                    Ok(list) => Action::ListCreated(list),
+                    Err(err) => Action::MutationFailed(err.to_string()),
+                };
+                let _ = tx_clone.send(RuntimeMsg::Action(action));
+            });
+        }
+        Effect::RenameList { list_id, name } => {
+            tokio::spawn(async move {
+                let action = match client_clone.update_user_list(&list_id, &name).await {
+                    Ok(list) => Action::ListRenamed(list),
+                    Err(err) => Action::MutationFailed(err.to_string()),
+                };
+                let _ = tx_clone.send(RuntimeMsg::Action(action));
+            });
+        }
+        Effect::DeleteList { list_id } => {
+            tokio::spawn(async move {
+                let action = match client_clone.delete_user_list(&list_id).await {
+                    Ok(()) => Action::ListDeleted(list_id),
+                    Err(err) => Action::MutationFailed(err.to_string()),
+                };
+                let _ = tx_clone.send(RuntimeMsg::Action(action));
+            });
+        }
+        Effect::UpdateRepoMemberships { updates } => {
+            tokio::spawn(async move {
+                let mut succeeded = Vec::new();
+                let mut failure = None;
+                for (repo_id, list_ids) in updates {
+                    match client_clone
+                        .update_user_lists_for_item(&repo_id, &list_ids)
+                        .await
+                    {
+                        Ok(confirmed) => succeeded.push((repo_id, confirmed)),
+                        Err(err) => {
+                            failure = Some(err.to_string());
+                            break;
+                        }
+                    }
+                }
+                let _ = tx_clone.send(RuntimeMsg::Action(Action::BatchMembershipsCompleted {
+                    updated: succeeded,
+                    error: failure,
+                }));
+            });
+        }
+        Effect::PushListOrder {
+            list_id,
+            list_name,
+            moves,
+            delay_ms,
+        } => {
+            tokio::spawn(async move {
+                let (action_tx, mut action_rx) = mpsc::unbounded_channel::<Action>();
+                let forward_tx = tx_clone.clone();
+                let forwarder = tokio::spawn(async move {
+                    while let Some(action) = action_rx.recv().await {
+                        let _ = forward_tx.send(RuntimeMsg::Action(action));
+                    }
+                });
+                execute_reorder_push(client_clone, list_id, list_name, moves, delay_ms, action_tx)
+                    .await;
+                let _ = forwarder.await;
+            });
+        }
+        Effect::ValidateAndSwitchToken { .. }
+        | Effect::ExportToFile { .. }
+        | Effect::OpenInBrowser { .. } => {}
     }
 }
 
@@ -273,18 +327,28 @@ fn open_url_in_browser(url: &str) -> Result<(), String> {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let token = resolve_token().context("GitHub authentication failed")?;
-    let client = GitHubClient::new(&token).context("failed to initialize GitHub GraphQL client")?;
+    let mut client = resolve_token()
+        .ok()
+        .and_then(|token| GitHubClient::new(&token).ok());
 
     install_panic_hook();
     let mut guard = TerminalGuard::enter()?;
 
     let mut state = AppState::new();
-    let (tx, mut rx) = mpsc::unbounded_channel::<Action>();
+    let (tx, mut rx) = mpsc::unbounded_channel::<RuntimeMsg>();
 
-    // Trigger initial non-blocking sync on startup.
-    let initial_effects = update(&mut state, Action::Refresh);
-    dispatch_effects(initial_effects, &client, &tx);
+    if client.is_some() {
+        let initial_effects = update(&mut state, Action::Refresh);
+        dispatch_effects(initial_effects, client.as_ref(), &tx);
+    } else {
+        state.modal = ModalState::AccountAuth {
+            input: String::new(),
+            is_onboarding: true,
+            validating: false,
+            dirty_warning: None,
+            error: None,
+        };
+    }
 
     while !state.should_quit {
         guard
@@ -292,9 +356,19 @@ async fn main() -> Result<()> {
             .draw(|frame| ui::render(frame, &state))
             .context("failed to draw TUI frame")?;
 
-        while let Ok(action) = rx.try_recv() {
+        while let Ok(msg) = rx.try_recv() {
+            let action = match msg {
+                RuntimeMsg::Action(action) => action,
+                RuntimeMsg::ClientSwapped {
+                    client: new_client,
+                    login,
+                } => {
+                    client = Some(new_client);
+                    Action::AccountAuthSucceeded { login }
+                }
+            };
             let effects = update(&mut state, action);
-            dispatch_effects(effects, &client, &tx);
+            dispatch_effects(effects, client.as_ref(), &tx);
         }
 
         if event::poll(Duration::from_millis(50)).context("failed to poll terminal events")?
@@ -302,7 +376,7 @@ async fn main() -> Result<()> {
             && let Some(action) = map_key_to_action(key, &state)
         {
             let effects = update(&mut state, action);
-            dispatch_effects(effects, &client, &tx);
+            dispatch_effects(effects, client.as_ref(), &tx);
         }
     }
 

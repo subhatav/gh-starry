@@ -311,8 +311,80 @@ pub fn render(frame: &mut Frame, state: &AppState) {
             );
             frame.render_widget(widget, area);
         }
+        ModalState::AccountAuth {
+            input,
+            is_onboarding,
+            validating,
+            dirty_warning,
+            error,
+        } => {
+            let area = centered_rect(64, 15, frame.area());
+            frame.render_widget(Clear, area);
+            let title = if *is_onboarding {
+                " Welcome to gh-starry — GitHub Authentication "
+            } else {
+                " Switch GitHub Account / Token "
+            };
+            let masked = "*".repeat(input.chars().count());
+            let mut lines = Vec::new();
+            if *is_onboarding {
+                lines.push(Line::from(
+                    "No GitHub token detected (GITHUB_TOKEN / GH_TOKEN / gh auth token).",
+                ));
+            } else if let Some(login) = &state.viewer_login {
+                lines.push(Line::from(vec![
+                    Span::styled("Current account: ", theme::muted()),
+                    Span::styled(format!("@{login}"), theme::key_hint()),
+                ]));
+            }
+            lines.push(Line::from(Span::styled(
+                "Paste a GitHub PAT (read:user / user scope) or run `gh auth login`.",
+                theme::muted(),
+            )));
+            lines.push(Line::from(Span::styled(
+                "Tokens are kept strictly in memory and never written to disk.",
+                theme::muted(),
+            )));
+            if let Some(dirty_count) = dirty_warning {
+                lines.push(Line::from(Span::styled(
+                    format!(
+                        "WARNING: Switching accounts discards {dirty_count} unpushed list order(s)!"
+                    ),
+                    theme::error_style(),
+                )));
+            } else {
+                lines.push(Line::from(""));
+            }
+            lines.push(Line::from(Span::styled("GitHub Token:", theme::muted())));
+            lines.push(Line::from(format!("> {masked}_")));
+            lines.push(Line::from(""));
+            if *validating {
+                lines.push(Line::from(Span::styled(
+                    "Validating token against GitHub GraphQL...",
+                    theme::loading_style(),
+                )));
+            } else if let Some(err) = error {
+                lines.push(Line::from(Span::styled(err.as_str(), theme::error_style())));
+            } else {
+                lines.push(Line::from(""));
+            }
+            let cancel_label = if *is_onboarding { "Quit" } else { "Cancel" };
+            lines.push(Line::from(vec![
+                Span::styled("[Enter] ", theme::success_style()),
+                Span::raw("Validate & Connect   "),
+                Span::styled("[Esc] ", theme::key_hint()),
+                Span::raw(cancel_label),
+            ]));
+            let widget = Paragraph::new(lines).block(
+                Block::default()
+                    .title(title)
+                    .borders(Borders::ALL)
+                    .border_style(theme::modal_border()),
+            );
+            frame.render_widget(widget, area);
+        }
         ModalState::Help => {
-            let area = centered_rect(66, 20, frame.area());
+            let area = centered_rect(66, 21, frame.area());
             frame.render_widget(Clear, area);
             let lines = vec![
                 Line::from(Span::styled("Navigation", theme::modal_border())),
@@ -334,7 +406,8 @@ pub fn render(frame: &mut Frame, state: &AppState) {
                 Line::from("  J / K           Move repo down / up (staged)"),
                 Line::from("  u / P           Undo staged order / Push order to GitHub.com"),
                 Line::from(""),
-                Line::from(Span::styled("Utilities", theme::modal_border())),
+                Line::from(Span::styled("Account & Utilities", theme::modal_border())),
+                Line::from("  A               Switch GitHub Account / Token (in-memory)"),
                 Line::from("  e / o / r / ? / q   Export / Open browser / Sync / Help / Quit"),
             ];
             let widget = Paragraph::new(lines).block(
