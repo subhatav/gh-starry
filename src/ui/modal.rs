@@ -143,22 +143,19 @@ fn compute_paragraph_modal_dims(
 }
 
 /// Renders the active modal overlay centered over the TUI, if any.
-#[allow(clippy::too_many_lines)]
 pub fn render(frame: &mut Frame, state: &AppState) {
     match &state.modal {
         ModalState::None => {}
         ModalState::CreateList {
             name,
             validation_error,
-        } => {
-            render_text_input_modal(
-                frame,
-                " Create Star List ",
-                "List name:",
-                name,
-                validation_error.as_deref(),
-            );
-        }
+        } => render_text_input_modal(
+            frame,
+            " Create Star List ",
+            "List name:",
+            name,
+            validation_error.as_deref(),
+        ),
         ModalState::RenameList {
             original_name,
             name,
@@ -178,418 +175,423 @@ pub fn render(frame: &mut Frame, state: &AppState) {
             list_name,
             repo_count,
             ..
-        } => {
-            let title = " Confirm Delete ";
-            let lines = vec![
-                Line::from(format!(
-                    "Delete Star List \"{list_name}\" ({repo_count} repo(s))?"
-                )),
-                Line::from(Span::styled(
-                    "Repositories will NOT be unstarred.",
-                    theme::muted(),
-                )),
-                Line::from(""),
-                Line::from(vec![
-                    Span::styled("[Enter/y] ", theme::error_style()),
-                    Span::raw("Confirm Delete   "),
-                    Span::styled("[Esc/n] ", theme::key_hint()),
-                    Span::raw("Cancel"),
-                ]),
-            ];
-            let dims = compute_paragraph_modal_dims(title, &lines, frame.area());
-            frame.render_widget(Clear, dims.rect);
-            let widget = Paragraph::new(lines).wrap(Wrap { trim: true }).block(
-                Block::default()
-                    .title(title)
-                    .borders(Borders::ALL)
-                    .border_type(BorderType::Rounded)
-                    .border_style(theme::error_style()),
-            );
-            frame.render_widget(widget, dims.rect);
-        }
+        } => render_confirm_delete(frame, list_name, *repo_count),
         ModalState::ManageLists {
             target_repo_ids,
             entries,
             selected,
-        } => {
-            let title = format!(" Manage Lists ({} repo(s)) ", target_repo_ids.len());
-            if entries.is_empty() {
-                let lines = vec![
-                    Line::from(Span::styled(
-                        "No Star Lists yet. Press 'n' in Lists pane to create one.",
-                        theme::muted(),
-                    )),
-                    Line::from(""),
-                    Line::from(vec![
-                        Span::styled("[Esc/q] ", theme::key_hint()),
-                        Span::raw("Close"),
-                    ]),
-                ];
-                let dims = compute_paragraph_modal_dims(&title, &lines, frame.area());
-                frame.render_widget(Clear, dims.rect);
-                let widget = Paragraph::new(lines).wrap(Wrap { trim: true }).block(
-                    Block::default()
-                        .title(title)
-                        .borders(Borders::ALL)
-                        .border_type(BorderType::Rounded)
-                        .border_style(theme::modal_border()),
-                );
-                frame.render_widget(widget, dims.rect);
-                return;
-            }
-
-            let hints_line = Line::from(vec![
-                Span::styled("[j/k] ", theme::key_hint()),
-                Span::raw("Nav  "),
-                Span::styled("[Space] ", theme::key_hint()),
-                Span::raw("Toggle  "),
-                Span::styled("[Enter] ", theme::key_hint()),
-                Span::raw("Save  "),
-                Span::styled("[Esc] ", theme::key_hint()),
-                Span::raw("Cancel"),
-            ]);
-            let longest_item = entries
-                .iter()
-                .map(|entry| entry.list_name.chars().count().saturating_add(6))
-                .max()
-                .unwrap_or(16);
-            let hints_w = hints_line
-                .spans
-                .iter()
-                .map(|s| s.content.chars().count())
-                .sum::<usize>();
-            let content_w = u16::try_from(longest_item.max(hints_w)).unwrap_or(u16::MAX);
-            // entries + 1 blank separator + 1 hints row
-            let content_h = u16::try_from(entries.len().saturating_add(2)).unwrap_or(u16::MAX);
-            let dims = compute_modal_rect(&title, content_w, content_h, frame.area());
-
-            frame.render_widget(Clear, dims.rect);
-            let outer = Block::default()
-                .title(title)
-                .borders(Borders::ALL)
-                .border_type(BorderType::Rounded)
-                .border_style(theme::modal_border());
-            frame.render_widget(outer, dims.rect);
-
-            let chunks = Layout::default()
-                .direction(Direction::Vertical)
-                .constraints([Constraint::Min(1), Constraint::Length(1)])
-                .margin(1)
-                .split(dims.rect);
-
-            let items: Vec<ListItem> = entries
-                .iter()
-                .map(|entry| {
-                    let marker = match entry.state {
-                        TriState::Checked => "[x]",
-                        TriState::Indeterminate => "[-]",
-                        TriState::Unchecked => "[ ]",
-                    };
-                    ListItem::new(Line::from(format!("{marker} {}", entry.list_name)))
-                })
-                .collect();
-
-            let mut list_state = ListState::default();
-            list_state.select(Some(*selected));
-
-            let list = List::new(items)
-                .highlight_style(theme::highlight_focused())
-                .highlight_symbol("▸ ");
-            frame.render_stateful_widget(list, chunks[0], &mut list_state);
-            frame.render_widget(Paragraph::new(hints_line), chunks[1]);
-        }
-        ModalState::SortPicker { selected } => {
-            let title = " Sort Star List ";
-            let hints_line = Line::from(vec![
-                Span::styled("[j/k] ", theme::key_hint()),
-                Span::raw("Nav  "),
-                Span::styled("[Enter] ", theme::key_hint()),
-                Span::raw("Apply  "),
-                Span::styled("[Esc] ", theme::key_hint()),
-                Span::raw("Cancel"),
-            ]);
-            let longest_item = SortMode::ALL
-                .iter()
-                .map(|m| m.label().chars().count().saturating_add(4))
-                .max()
-                .unwrap_or(20);
-            let hints_w = hints_line
-                .spans
-                .iter()
-                .map(|s| s.content.chars().count())
-                .sum::<usize>();
-            let content_w = u16::try_from(longest_item.max(hints_w)).unwrap_or(u16::MAX);
-            let content_h =
-                u16::try_from(SortMode::ALL.len().saturating_add(2)).unwrap_or(u16::MAX);
-            let dims = compute_modal_rect(title, content_w, content_h, frame.area());
-
-            frame.render_widget(Clear, dims.rect);
-            frame.render_widget(
-                Block::default()
-                    .title(title)
-                    .borders(Borders::ALL)
-                    .border_type(BorderType::Rounded)
-                    .border_style(theme::modal_border()),
-                dims.rect,
-            );
-            let chunks = Layout::default()
-                .direction(Direction::Vertical)
-                .constraints([Constraint::Min(1), Constraint::Length(1)])
-                .margin(1)
-                .split(dims.rect);
-
-            let items: Vec<ListItem> = SortMode::ALL
-                .iter()
-                .map(|m| ListItem::new(Line::from(m.label())))
-                .collect();
-            let mut list_state = ListState::default();
-            list_state.select(Some(*selected));
-            let list = List::new(items)
-                .highlight_style(theme::highlight_focused())
-                .highlight_symbol("▸ ");
-            frame.render_stateful_widget(list, chunks[0], &mut list_state);
-            frame.render_widget(Paragraph::new(hints_line), chunks[1]);
-        }
+        } => render_manage_lists(frame, target_repo_ids.len(), entries, *selected),
+        ModalState::SortPicker { selected } => render_sort_picker(frame, *selected),
         ModalState::ConfirmPush {
             list_name,
             moves,
             total_api_calls,
             ..
-        } => {
-            let title = " Confirm Push Order ";
-            let rate_line = match &state.rate_limit {
-                Some(rl) if *total_api_calls >= rl.remaining as usize => Line::from(Span::styled(
-                    format!(
-                        "WARNING: {total_api_calls} calls >= remaining rate limit ({})",
-                        rl.remaining
-                    ),
-                    theme::error_style(),
-                )),
-                Some(rl) => Line::from(Span::styled(
-                    format!("Rate limit remaining: {}/{}", rl.remaining, rl.limit),
-                    theme::muted(),
-                )),
-                None => Line::from(Span::styled(
-                    "Rate limit remaining: unknown",
-                    theme::muted(),
-                )),
-            };
-            let lines = vec![
-                Line::from(format!("Push new order for [{list_name}] to GitHub.com?")),
-                Line::from(format!(
-                    "{} repo(s) to move = {total_api_calls} API calls",
-                    moves.len()
-                )),
-                rate_line,
-                Line::from(""),
-                Line::from(vec![
-                    Span::styled("[Enter/y] ", theme::success_style()),
-                    Span::raw("Confirm Push   "),
-                    Span::styled("[Esc/n] ", theme::key_hint()),
-                    Span::raw("Cancel"),
-                ]),
-            ];
-            let dims = compute_paragraph_modal_dims(title, &lines, frame.area());
-            frame.render_widget(Clear, dims.rect);
-            let widget = Paragraph::new(lines).wrap(Wrap { trim: true }).block(
-                Block::default()
-                    .title(title)
-                    .borders(Borders::ALL)
-                    .border_type(BorderType::Rounded)
-                    .border_style(theme::modal_border()),
-            );
-            frame.render_widget(widget, dims.rect);
-        }
-        ModalState::PushInProgress(progress) => {
-            let title = format!(" Pushing [{}] ", progress.list_name);
-            let info_text = format!(
-                "Moving ({}/{}): {}",
-                progress.completed, progress.total, progress.current_repo
-            );
-            let info_w = u16::try_from(info_text.chars().count()).unwrap_or(u16::MAX);
-            let probe = compute_modal_rect(&title, info_w, 5, frame.area());
-            let info_rows = wrapped_line_count(&info_text, probe.inner_width);
-            // info_rows + fixed 3-row Gauge widget height
-            let dims =
-                compute_modal_rect(&title, info_w, info_rows.saturating_add(3), frame.area());
-
-            frame.render_widget(Clear, dims.rect);
-            frame.render_widget(
-                Block::default()
-                    .title(title)
-                    .borders(Borders::ALL)
-                    .border_type(BorderType::Rounded)
-                    .border_style(theme::loading_style()),
-                dims.rect,
-            );
-            let chunks = Layout::default()
-                .direction(Direction::Vertical)
-                .constraints([Constraint::Min(1), Constraint::Length(3)])
-                .margin(1)
-                .split(dims.rect);
-
-            let info = Paragraph::new(info_text).wrap(Wrap { trim: true });
-            frame.render_widget(info, chunks[0]);
-
-            #[allow(clippy::cast_precision_loss)]
-            let ratio = if progress.total == 0 {
-                1.0
-            } else {
-                (progress.completed as f64 / progress.total as f64).clamp(0.0, 1.0)
-            };
-            let gauge = Gauge::default()
-                .gauge_style(theme::loading_style())
-                .ratio(ratio)
-                .label(format!("{}/{}", progress.completed, progress.total));
-            frame.render_widget(gauge, chunks[1]);
-        }
-        ModalState::ConfirmQuit { dirty_count } => {
-            let title = " Unsaved Order Changes ";
-            let lines = vec![
-                Line::from(format!(
-                    "You have {dirty_count} Star List(s) with unpushed local order."
-                )),
-                Line::from(Span::styled(
-                    "Quitting now will discard all unpushed reorders.",
-                    theme::muted(),
-                )),
-                Line::from(""),
-                Line::from(vec![
-                    Span::styled("[Enter/y] ", theme::error_style()),
-                    Span::raw("Discard & Quit   "),
-                    Span::styled("[Esc/n] ", theme::key_hint()),
-                    Span::raw("Stay"),
-                ]),
-            ];
-            let dims = compute_paragraph_modal_dims(title, &lines, frame.area());
-            frame.render_widget(Clear, dims.rect);
-            let widget = Paragraph::new(lines).wrap(Wrap { trim: true }).block(
-                Block::default()
-                    .title(title)
-                    .borders(Borders::ALL)
-                    .border_type(BorderType::Rounded)
-                    .border_style(theme::error_style()),
-            );
-            frame.render_widget(widget, dims.rect);
-        }
+        } => render_confirm_push(frame, state, list_name, moves.len(), *total_api_calls),
+        ModalState::PushInProgress(progress) => render_push_in_progress(frame, progress),
+        ModalState::ConfirmQuit { dirty_count } => render_confirm_quit(frame, *dirty_count),
         ModalState::Export {
             scope,
             format,
             path,
             validation_error,
-        } => {
-            let title = " Export Star Lists ";
-            let mut lines = vec![
-                Line::from(vec![
-                    Span::styled("Scope  [Tab]:    ", theme::muted()),
-                    Span::raw(scope.label()),
-                ]),
-                Line::from(vec![
-                    Span::styled("Format [Up/Dn]:  ", theme::muted()),
-                    Span::raw(format.label()),
-                ]),
-                Line::from(""),
-                Line::from(Span::styled("Output file path:", theme::muted())),
-                Line::from(format!("> {path}_")),
-            ];
-            if let Some(err) = validation_error {
-                lines.push(Line::from(Span::styled(err.as_str(), theme::error_style())));
-            }
-            lines.push(Line::from(""));
-            lines.push(Line::from(vec![
-                Span::styled("[Enter] ", theme::success_style()),
-                Span::raw("Export   "),
-                Span::styled("[Esc] ", theme::key_hint()),
-                Span::raw("Cancel"),
-            ]));
-            let dims = compute_paragraph_modal_dims(title, &lines, frame.area());
-            frame.render_widget(Clear, dims.rect);
-            let widget = Paragraph::new(lines).wrap(Wrap { trim: true }).block(
-                Block::default()
-                    .title(title)
-                    .borders(Borders::ALL)
-                    .border_type(BorderType::Rounded)
-                    .border_style(theme::modal_border()),
-            );
-            frame.render_widget(widget, dims.rect);
-        }
+        } => render_export(frame, *scope, *format, path, validation_error.as_deref()),
         ModalState::AccountAuth {
             input,
             is_onboarding,
             validating,
             dirty_warning,
             error,
-        } => {
-            let title = if *is_onboarding {
-                " Welcome to gh-starry — GitHub Authentication "
-            } else {
-                " Switch GitHub Account / Token "
-            };
-            let masked = "*".repeat(input.chars().count());
-            let mut lines = Vec::new();
-            if *is_onboarding {
-                lines.push(Line::from(
-                    "No GitHub token detected (GITHUB_TOKEN / GH_TOKEN / gh auth token).",
-                ));
-            } else if let Some(login) = &state.viewer_login {
-                lines.push(Line::from(vec![
-                    Span::styled("Current account: ", theme::muted()),
-                    Span::styled(format!("@{login}"), theme::key_hint()),
-                ]));
-            }
-            lines.push(Line::from(Span::styled(
-                "Paste a GitHub PAT (read:user / user scope) or run `gh auth login`.",
-                theme::muted(),
-            )));
-            lines.push(Line::from(Span::styled(
-                "Tokens are kept strictly in memory and never written to disk.",
-                theme::muted(),
-            )));
-            if let Some(dirty_count) = dirty_warning {
-                lines.push(Line::from(Span::styled(
-                    format!(
-                        "WARNING: Switching accounts discards {dirty_count} unpushed list order(s)!"
-                    ),
-                    theme::error_style(),
-                )));
-            }
-            lines.push(Line::from(""));
-            lines.push(Line::from(Span::styled("GitHub Token:", theme::muted())));
-            lines.push(Line::from(format!("> {masked}_")));
-            if *validating {
-                lines.push(Line::from(Span::styled(
-                    "Validating token against GitHub GraphQL...",
-                    theme::loading_style(),
-                )));
-            } else if let Some(err) = error {
-                lines.push(Line::from(Span::styled(err.as_str(), theme::error_style())));
-            }
-            lines.push(Line::from(""));
-            let cancel_label = if *is_onboarding { "Quit" } else { "Cancel" };
-            lines.push(Line::from(vec![
-                Span::styled("[Enter] ", theme::success_style()),
-                Span::raw("Validate & Connect   "),
-                Span::styled("[Esc] ", theme::key_hint()),
-                Span::raw(cancel_label),
-            ]));
-            let dims = compute_paragraph_modal_dims(title, &lines, frame.area());
-            frame.render_widget(Clear, dims.rect);
-            let widget = Paragraph::new(lines).wrap(Wrap { trim: true }).block(
-                Block::default()
-                    .title(title)
-                    .borders(Borders::ALL)
-                    .border_type(BorderType::Rounded)
-                    .border_style(theme::modal_border()),
-            );
-            frame.render_widget(widget, dims.rect);
-        }
-        ModalState::RepoDetail { scroll } => {
-            render_repo_detail(frame, state, *scroll);
-        }
-        ModalState::Help { scroll } => {
-            render_help_modal(frame, *scroll);
-        }
+        } => render_account_auth(
+            frame,
+            state.viewer_login.as_deref(),
+            input,
+            *is_onboarding,
+            *validating,
+            *dirty_warning,
+            error.as_deref(),
+        ),
+        ModalState::RepoDetail { scroll } => render_repo_detail(frame, state, *scroll),
+        ModalState::Help { scroll } => render_help_modal(frame, *scroll),
     }
+}
+
+fn render_paragraph_modal(
+    frame: &mut Frame,
+    title: &str,
+    lines: Vec<Line<'_>>,
+    border_style: ratatui::style::Style,
+) {
+    let dims = compute_paragraph_modal_dims(title, &lines, frame.area());
+    frame.render_widget(Clear, dims.rect);
+    let widget = Paragraph::new(lines).wrap(Wrap { trim: true }).block(
+        Block::default()
+            .title(title)
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .border_style(border_style),
+    );
+    frame.render_widget(widget, dims.rect);
+}
+
+fn render_confirm_delete(frame: &mut Frame, list_name: &str, repo_count: usize) {
+    let lines = vec![
+        Line::from(format!(
+            "Delete Star List \"{list_name}\" ({repo_count} repo(s))?"
+        )),
+        Line::from(Span::styled(
+            "Repositories will NOT be unstarred.",
+            theme::muted(),
+        )),
+        Line::from(""),
+        Line::from(vec![
+            Span::styled("[Enter/y] ", theme::error_style()),
+            Span::raw("Confirm Delete   "),
+            Span::styled("[Esc/n] ", theme::key_hint()),
+            Span::raw("Cancel"),
+        ]),
+    ];
+    render_paragraph_modal(frame, " Confirm Delete ", lines, theme::error_style());
+}
+
+fn render_manage_lists(
+    frame: &mut Frame,
+    target_count: usize,
+    entries: &[crate::app::ListCheckbox],
+    selected: usize,
+) {
+    let title = format!(" Manage Lists ({target_count} repo(s)) ");
+    if entries.is_empty() {
+        let lines = vec![
+            Line::from(Span::styled(
+                "No Star Lists yet. Press 'n' in Lists pane to create one.",
+                theme::muted(),
+            )),
+            Line::from(""),
+            Line::from(vec![
+                Span::styled("[Esc/q] ", theme::key_hint()),
+                Span::raw("Close"),
+            ]),
+        ];
+        render_paragraph_modal(frame, &title, lines, theme::modal_border());
+        return;
+    }
+
+    let hints_line = Line::from(vec![
+        Span::styled("[j/k] ", theme::key_hint()),
+        Span::raw("Nav  "),
+        Span::styled("[Space] ", theme::key_hint()),
+        Span::raw("Toggle  "),
+        Span::styled("[Enter] ", theme::key_hint()),
+        Span::raw("Save  "),
+        Span::styled("[Esc] ", theme::key_hint()),
+        Span::raw("Cancel"),
+    ]);
+    let longest_item = entries
+        .iter()
+        .map(|entry| entry.list_name.chars().count().saturating_add(6))
+        .max()
+        .unwrap_or(16);
+    let hints_w = hints_line
+        .spans
+        .iter()
+        .map(|s| s.content.chars().count())
+        .sum::<usize>();
+    let content_w = u16::try_from(longest_item.max(hints_w)).unwrap_or(u16::MAX);
+    // entries + 1 blank separator + 1 hints row
+    let content_h = u16::try_from(entries.len().saturating_add(2)).unwrap_or(u16::MAX);
+    let dims = compute_modal_rect(&title, content_w, content_h, frame.area());
+
+    frame.render_widget(Clear, dims.rect);
+    let outer = Block::default()
+        .title(title)
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(theme::modal_border());
+    frame.render_widget(outer, dims.rect);
+
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Min(1), Constraint::Length(1)])
+        .margin(1)
+        .split(dims.rect);
+
+    let items: Vec<ListItem> = entries
+        .iter()
+        .map(|entry| {
+            let marker = match entry.state {
+                TriState::Checked => "[x]",
+                TriState::Indeterminate => "[-]",
+                TriState::Unchecked => "[ ]",
+            };
+            ListItem::new(Line::from(format!("{marker} {}", entry.list_name)))
+        })
+        .collect();
+
+    let mut list_state = ListState::default();
+    list_state.select(Some(selected));
+
+    let list = List::new(items)
+        .highlight_style(theme::highlight_focused())
+        .highlight_symbol("▸ ");
+    frame.render_stateful_widget(list, chunks[0], &mut list_state);
+    frame.render_widget(Paragraph::new(hints_line), chunks[1]);
+}
+
+fn render_sort_picker(frame: &mut Frame, selected: usize) {
+    let title = " Sort Star List ";
+    let hints_line = Line::from(vec![
+        Span::styled("[j/k] ", theme::key_hint()),
+        Span::raw("Nav  "),
+        Span::styled("[Enter] ", theme::key_hint()),
+        Span::raw("Apply  "),
+        Span::styled("[Esc] ", theme::key_hint()),
+        Span::raw("Cancel"),
+    ]);
+    let longest_item = SortMode::ALL
+        .iter()
+        .map(|m| m.label().chars().count().saturating_add(4))
+        .max()
+        .unwrap_or(20);
+    let hints_w = hints_line
+        .spans
+        .iter()
+        .map(|s| s.content.chars().count())
+        .sum::<usize>();
+    let content_w = u16::try_from(longest_item.max(hints_w)).unwrap_or(u16::MAX);
+    let content_h = u16::try_from(SortMode::ALL.len().saturating_add(2)).unwrap_or(u16::MAX);
+    let dims = compute_modal_rect(title, content_w, content_h, frame.area());
+
+    frame.render_widget(Clear, dims.rect);
+    frame.render_widget(
+        Block::default()
+            .title(title)
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .border_style(theme::modal_border()),
+        dims.rect,
+    );
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Min(1), Constraint::Length(1)])
+        .margin(1)
+        .split(dims.rect);
+
+    let items: Vec<ListItem> = SortMode::ALL
+        .iter()
+        .map(|m| ListItem::new(Line::from(m.label())))
+        .collect();
+    let mut list_state = ListState::default();
+    list_state.select(Some(selected));
+    let list = List::new(items)
+        .highlight_style(theme::highlight_focused())
+        .highlight_symbol("▸ ");
+    frame.render_stateful_widget(list, chunks[0], &mut list_state);
+    frame.render_widget(Paragraph::new(hints_line), chunks[1]);
+}
+
+fn render_confirm_push(
+    frame: &mut Frame,
+    state: &AppState,
+    list_name: &str,
+    moves_len: usize,
+    total_api_calls: usize,
+) {
+    let rate_line = match &state.rate_limit {
+        Some(rl) if total_api_calls >= rl.remaining as usize => Line::from(Span::styled(
+            format!(
+                "WARNING: {total_api_calls} calls >= remaining rate limit ({})",
+                rl.remaining
+            ),
+            theme::error_style(),
+        )),
+        Some(rl) => Line::from(Span::styled(
+            format!("Rate limit remaining: {}/{}", rl.remaining, rl.limit),
+            theme::muted(),
+        )),
+        None => Line::from(Span::styled(
+            "Rate limit remaining: unknown",
+            theme::muted(),
+        )),
+    };
+    let lines = vec![
+        Line::from(format!("Push new order for [{list_name}] to GitHub.com?")),
+        Line::from(format!(
+            "{moves_len} repo(s) to move = {total_api_calls} API calls"
+        )),
+        rate_line,
+        Line::from(""),
+        Line::from(vec![
+            Span::styled("[Enter/y] ", theme::success_style()),
+            Span::raw("Confirm Push   "),
+            Span::styled("[Esc/n] ", theme::key_hint()),
+            Span::raw("Cancel"),
+        ]),
+    ];
+    render_paragraph_modal(frame, " Confirm Push Order ", lines, theme::modal_border());
+}
+
+fn render_push_in_progress(frame: &mut Frame, progress: &crate::app::PushProgress) {
+    let title = format!(" Pushing [{}] ", progress.list_name);
+    let info_text = format!(
+        "Moving ({}/{}): {}",
+        progress.completed, progress.total, progress.current_repo
+    );
+    let info_w = u16::try_from(info_text.chars().count()).unwrap_or(u16::MAX);
+    let probe = compute_modal_rect(&title, info_w, 5, frame.area());
+    let info_rows = wrapped_line_count(&info_text, probe.inner_width);
+    // info_rows + fixed 3-row Gauge widget height
+    let dims = compute_modal_rect(&title, info_w, info_rows.saturating_add(3), frame.area());
+
+    frame.render_widget(Clear, dims.rect);
+    frame.render_widget(
+        Block::default()
+            .title(title)
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .border_style(theme::loading_style()),
+        dims.rect,
+    );
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Min(1), Constraint::Length(3)])
+        .margin(1)
+        .split(dims.rect);
+
+    let info = Paragraph::new(info_text).wrap(Wrap { trim: true });
+    frame.render_widget(info, chunks[0]);
+
+    #[allow(clippy::cast_precision_loss)]
+    let ratio = if progress.total == 0 {
+        1.0
+    } else {
+        (progress.completed as f64 / progress.total as f64).clamp(0.0, 1.0)
+    };
+    let gauge = Gauge::default()
+        .gauge_style(theme::loading_style())
+        .ratio(ratio)
+        .label(format!("{}/{}", progress.completed, progress.total));
+    frame.render_widget(gauge, chunks[1]);
+}
+
+fn render_confirm_quit(frame: &mut Frame, dirty_count: usize) {
+    let lines = vec![
+        Line::from(format!(
+            "You have {dirty_count} Star List(s) with unpushed local order."
+        )),
+        Line::from(Span::styled(
+            "Quitting now will discard all unpushed reorders.",
+            theme::muted(),
+        )),
+        Line::from(""),
+        Line::from(vec![
+            Span::styled("[Enter/y] ", theme::error_style()),
+            Span::raw("Discard & Quit   "),
+            Span::styled("[Esc/n] ", theme::key_hint()),
+            Span::raw("Stay"),
+        ]),
+    ];
+    render_paragraph_modal(
+        frame,
+        " Unsaved Order Changes ",
+        lines,
+        theme::error_style(),
+    );
+}
+
+fn render_export(
+    frame: &mut Frame,
+    scope: crate::export::ExportScope,
+    format: crate::export::ExportFormat,
+    path: &str,
+    validation_error: Option<&str>,
+) {
+    let mut lines = vec![
+        Line::from(vec![
+            Span::styled("Scope  [Tab]:    ", theme::muted()),
+            Span::raw(scope.label()),
+        ]),
+        Line::from(vec![
+            Span::styled("Format [Up/Dn]:  ", theme::muted()),
+            Span::raw(format.label()),
+        ]),
+        Line::from(""),
+        Line::from(Span::styled("Output file path:", theme::muted())),
+        Line::from(format!("> {path}_")),
+    ];
+    if let Some(err) = validation_error {
+        lines.push(Line::from(Span::styled(err, theme::error_style())));
+    }
+    lines.push(Line::from(""));
+    lines.push(Line::from(vec![
+        Span::styled("[Enter] ", theme::success_style()),
+        Span::raw("Export   "),
+        Span::styled("[Esc] ", theme::key_hint()),
+        Span::raw("Cancel"),
+    ]));
+    render_paragraph_modal(frame, " Export Star Lists ", lines, theme::modal_border());
+}
+
+fn render_account_auth(
+    frame: &mut Frame,
+    viewer_login: Option<&str>,
+    input: &str,
+    is_onboarding: bool,
+    validating: bool,
+    dirty_warning: Option<usize>,
+    error: Option<&str>,
+) {
+    let title = if is_onboarding {
+        " Welcome to gh-starry — GitHub Authentication "
+    } else {
+        " Switch GitHub Account / Token "
+    };
+    let masked = "*".repeat(input.chars().count());
+    let mut lines = Vec::new();
+    if is_onboarding {
+        lines.push(Line::from(
+            "No GitHub token detected (GITHUB_TOKEN / GH_TOKEN / gh auth token).",
+        ));
+    } else if let Some(login) = viewer_login {
+        lines.push(Line::from(vec![
+            Span::styled("Current account: ", theme::muted()),
+            Span::styled(format!("@{login}"), theme::key_hint()),
+        ]));
+    }
+    lines.push(Line::from(Span::styled(
+        "Paste a GitHub PAT (read:user / user scope) or run `gh auth login`.",
+        theme::muted(),
+    )));
+    lines.push(Line::from(Span::styled(
+        "Tokens are kept strictly in memory and never written to disk.",
+        theme::muted(),
+    )));
+    if let Some(dirty_count) = dirty_warning {
+        lines.push(Line::from(Span::styled(
+            format!("WARNING: Switching accounts discards {dirty_count} unpushed list order(s)!"),
+            theme::error_style(),
+        )));
+    }
+    lines.push(Line::from(""));
+    lines.push(Line::from(Span::styled("GitHub Token:", theme::muted())));
+    lines.push(Line::from(format!("> {masked}_")));
+    if validating {
+        lines.push(Line::from(Span::styled(
+            "Validating token against GitHub GraphQL...",
+            theme::loading_style(),
+        )));
+    } else if let Some(err) = error {
+        lines.push(Line::from(Span::styled(err, theme::error_style())));
+    }
+    lines.push(Line::from(""));
+    let cancel_label = if is_onboarding { "Quit" } else { "Cancel" };
+    lines.push(Line::from(vec![
+        Span::styled("[Enter] ", theme::success_style()),
+        Span::raw("Validate & Connect   "),
+        Span::styled("[Esc] ", theme::key_hint()),
+        Span::raw(cancel_label),
+    ]));
+    render_paragraph_modal(frame, title, lines, theme::modal_border());
 }
 
 fn render_help_modal(frame: &mut Frame, scroll: u16) {
