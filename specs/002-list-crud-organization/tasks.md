@@ -19,10 +19,10 @@ reconciliation, and GraphQL mutation DTOs are required by Constitution Principle
 **Purpose**: Extend pure Elm-style state/action types and GitHub GraphQL mutation methods required
 by all Feature 002 user stories.
 
-- [ ] T001 [P] Add `ToastKind`, `Toast` (`Toast.kind`, `Toast.message`), `TriState`, `ListCheckbox` (`ListCheckbox.list_id`, `ListCheckbox.list_name`, `ListCheckbox.state`), `ModalState`, and `AppState` fields (`AppState.selected_repo_ids`, `AppState.modal`, `AppState.toast`, `AppState.mutation_in_flight`) per `specs/002-list-crud-organization/data-model.md` in `src/app/state.rs` and re-export in `src/app/mod.rs`
-- [ ] T002 [P] Add CRUD, modal, multi-select, and batch completion variants to `Action` and `Effect` per `specs/002-list-crud-organization/data-model.md` in `src/app/action.rs`
-- [ ] T003 [P] Add `CREATE_USER_LIST_MUTATION`, `UPDATE_USER_LIST_MUTATION`, `DELETE_USER_LIST_MUTATION`, and strongly-typed `serde` response DTOs per `specs/002-list-crud-organization/contracts/graphql-mutations.md`, plus deserialization unit tests, in `src/github/queries.rs`
-- [ ] T004 Implement async `create_user_list`, `update_user_list`, and `delete_user_list` methods on `GitHubClient` (reusing existing `update_user_lists_for_item`) in `src/github/client.rs`
+- [X] T001 [P] Add `ToastKind`, `Toast` (`Toast.kind`, `Toast.message`), `TriState`, `ListCheckbox` (`ListCheckbox.list_id`, `ListCheckbox.list_name`, `ListCheckbox.state`), `ModalState`, and `AppState` fields (`AppState.selected_repo_ids`, `AppState.modal`, `AppState.toast`, `AppState.mutation_in_flight`) per `specs/002-list-crud-organization/data-model.md` in `src/app/state.rs` and re-export in `src/app/mod.rs`
+- [X] T002 [P] Add CRUD, modal, multi-select, and batch completion variants to `Action` and `Effect` per `specs/002-list-crud-organization/data-model.md` in `src/app/action.rs`
+- [X] T003 [P] Add `CREATE_USER_LIST_MUTATION`, `UPDATE_USER_LIST_MUTATION`, `DELETE_USER_LIST_MUTATION`, and strongly-typed `serde` response DTOs per `specs/002-list-crud-organization/contracts/graphql-mutations.md`, plus deserialization unit tests, in `src/github/queries.rs`
+- [X] T004 Implement async `create_user_list`, `update_user_list`, and `delete_user_list` methods on `GitHubClient` (reusing existing `update_user_lists_for_item`) in `src/github/client.rs`
 
 **Checkpoint**: All new state types, actions, effects, and GraphQL client methods compile cleanly.
 
@@ -38,8 +38,8 @@ reconciliation.
 `OpenDeleteListModal`, empty-name validation, virtual-view guards (`All Stars`/`Uncategorized`),
 and `ListCreated`/`ListRenamed`/`ListDeleted` reconciliation without a TTY or network.
 
-- [ ] T005 [US1] Implement pure `update()` handlers for `OpenCreateListModal`, `OpenRenameListModal`, `OpenDeleteListModal`, `ModalChar`, `ModalBackspace`, `ModalConfirm`, `ModalCancel`, `ListCreated`, `ListRenamed`, and `ListDeleted` (including virtual-view guards, trimmed non-empty validation, and removing deleted `list_id` from all `Repository.list_ids`) in `src/app/update.rs`
-- [ ] T006 [US1] Add unit tests for Star List CRUD modal flows, empty-name rejection, virtual-view guards, and `ListCreated`/`ListRenamed`/`ListDeleted` state reconciliation in `src/app/update.rs`
+- [X] T005 [US1] Implement pure `update()` handlers for `OpenCreateListModal`, `OpenRenameListModal`, `OpenDeleteListModal`, `ModalChar`, `ModalBackspace`, `ModalConfirm`, `ModalCancel`, `ListCreated`, `ListRenamed`, and `ListDeleted` (including virtual-view guards, trimmed non-empty validation, and removing deleted `list_id` from all `Repository.list_ids`) in `src/app/update.rs`
+- [X] T006 [US1] Add unit tests for Star List CRUD modal flows, empty-name rejection, virtual-view guards, and `ListCreated`/`ListRenamed`/`ListDeleted` state reconciliation in `src/app/update.rs`
 
 ---
 
@@ -54,9 +54,9 @@ multi-select clearing, tri-state initialization (`All`/`Some`/`None`), `ModalTog
 pure `BatchMembershipPlan` computation (skipping unchanged repos), and `BatchMembershipsCompleted`
 reconciliation (including partial mid-batch failure).
 
-- [ ] T007 [US2] Implement pure `update()` handlers for `OpenManageListsModal` (single-repo and multi-repo tri-state initialization, zero-lists toast guard), `ModalMoveDown`, `ModalMoveUp`, `ModalToggle`, and `ModalConfirm` computing minimal `(repo_id, final_list_ids)` updates while strictly preserving `Indeterminate` lists in `src/app/update.rs`
-- [ ] T008 [US3] Implement pure `update()` handlers for `ToggleMultiSelect`, `ClearMultiSelect`, clearing `selected_repo_ids` on sidebar navigation, and `BatchMembershipsCompleted` (applying succeeded updates to `Repository.list_ids` and `StarList.repo_ids`, clearing multi-select on full success, and surfacing partial-failure error toasts) in `src/app/update.rs`
-- [ ] T009 [US3] Add unit tests covering single-repo assignment, multi-select toggle/clear, tri-state batch planning (preserving untouched lists & skipping unchanged repos), and mid-batch partial failure reconciliation in `src/app/update.rs`
+- [X] T007 [US2] Implement pure `update()` handlers for `OpenManageListsModal` (single-repo and multi-repo tri-state initialization, zero-lists toast guard), `ModalMoveDown`, `ModalMoveUp`, `ModalToggle`, and `ModalConfirm` computing minimal `(repo_id, final_list_ids)` updates while strictly preserving `Indeterminate` lists in `src/app/update.rs`
+- [X] T008 [US3] Implement pure `update()` handlers for `ToggleMultiSelect`, `ClearMultiSelect`, clearing `selected_repo_ids` on sidebar navigation, and `BatchMembershipsCompleted` (applying succeeded updates to `Repository.list_ids` and `StarList.repo_ids`, clearing multi-select on full success, and surfacing partial-failure error toasts) in `src/app/update.rs`
+- [X] T009 [US3] Add unit tests covering single-repo assignment, multi-select toggle/clear, tri-state batch planning (preserving untouched lists & skipping unchanged repos), and mid-batch partial failure reconciliation in `src/app/update.rs`
 
 ---
 
@@ -68,11 +68,11 @@ and wire modal-aware key routing + sequential fail-fast async mutation execution
 **Independent Test**: Launch `cargo run`, verify Create/Rename/Delete modals, Manage Lists modal
 with tri-state checkboxes, multi-select markers, toast feedback, and clean `Esc` cancellation.
 
-- [ ] T010 [P] [US4] Add modal border, input, checkbox (`[x]`/`[-]`/`[ ]`), multi-select marker, and toast (`Info`/`Success`/`Error`) styles in `src/ui/theme.rs`
-- [ ] T011 [P] [US4] Create centered modal overlay renderer for `CreateList`, `RenameList`, `ConfirmDeleteList`, and `ManageLists` in `src/ui/modal.rs` and wire into `src/ui/mod.rs`
-- [ ] T012 [P] [US3] Render multi-select markers (`[x]`/`[ ]`) on repository rows and show selected count in the Repos pane title when `selected_repo_ids` is non-empty in `src/ui/repos_pane.rs`
-- [ ] T013 [P] [US4] Render transient `Toast` notifications (`Info`/`Success`/`Error`), `mutation_in_flight` indicator, and updated keybinding hints (`[Space] Select`, `[m] Lists`, `[n/R/D] CRUD`) in `src/ui/detail_pane.rs`
-- [ ] T014 [US4] Update `src/main.rs` with modal-aware key routing (capturing all keys when `state.modal != ModalState::None`, mapping `n`/`R`/`D`/`m`/`Space`/`Esc` otherwise) and async `Effect` dispatch for `CreateList`, `RenameList`, `DeleteList`, and sequential fail-fast `UpdateRepoMemberships` in `src/main.rs`
+- [X] T010 [P] [US4] Add modal border, input, checkbox (`[x]`/`[-]`/`[ ]`), multi-select marker, and toast (`Info`/`Success`/`Error`) styles in `src/ui/theme.rs`
+- [X] T011 [P] [US4] Create centered modal overlay renderer for `CreateList`, `RenameList`, `ConfirmDeleteList`, and `ManageLists` in `src/ui/modal.rs` and wire into `src/ui/mod.rs`
+- [X] T012 [P] [US3] Render multi-select markers (`[x]`/`[ ]`) on repository rows and show selected count in the Repos pane title when `selected_repo_ids` is non-empty in `src/ui/repos_pane.rs`
+- [X] T013 [P] [US4] Render transient `Toast` notifications (`Info`/`Success`/`Error`), `mutation_in_flight` indicator, and updated keybinding hints (`[Space] Select`, `[m] Lists`, `[n/R/D] CRUD`) in `src/ui/detail_pane.rs`
+- [X] T014 [US4] Update `src/main.rs` with modal-aware key routing (capturing all keys when `state.modal != ModalState::None`, mapping `n`/`R`/`D`/`m`/`Space`/`Esc` otherwise) and async `Effect` dispatch for `CreateList`, `RenameList`, `DeleteList`, and sequential fail-fast `UpdateRepoMemberships` in `src/main.rs`
 
 ---
 
@@ -81,7 +81,7 @@ with tri-state checkboxes, multi-select markers, toast feedback, and clean `Esc`
 **Purpose**: Verify all four non-negotiable Constitution Principle V quality gates across the entire
 codebase.
 
-- [ ] T015 Run `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo nextest run`, and `cargo machete` and fix any formatting, pedantic lint, test, or unused-dependency issues across `Cargo.toml`, `src/`, and `tests/`
+- [X] T015 Run `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo nextest run`, and `cargo machete` and fix any formatting, pedantic lint, test, or unused-dependency issues across `Cargo.toml`, `src/`, and `tests/`
 
 ---
 
