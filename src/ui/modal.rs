@@ -684,84 +684,161 @@ fn render_text_input_modal(
     frame.render_widget(widget, dims.rect);
 }
 
-fn render_repo_detail(frame: &mut Frame, state: &AppState, scroll: u16) {
-    let Some(repo) = state.selected_repository() else {
-        return;
-    };
+/// Computes a centered Repo Detail modal `Rect` sized proportionally by `size_pct` (50..=95)
+/// relative to `area`, clamped safely so tiny terminals never panic or collapse.
+#[must_use]
+pub fn compute_detail_modal_rect(area: Rect, size_pct: u16) -> Rect {
+    let pct = size_pct.clamp(
+        crate::app::state::MIN_DETAIL_MODAL_PCT,
+        crate::app::state::MAX_DETAIL_MODAL_PCT,
+    );
+    let raw_w = (u32::from(area.width) * u32::from(pct)) / 100;
+    let raw_h = (u32::from(area.height) * u32::from(pct)) / 100;
+    let min_w = area.width.min(44);
+    let min_h = area.height.min(12);
+    let width = u16::try_from(raw_w)
+        .unwrap_or(area.width)
+        .clamp(min_w, area.width);
+    let height = u16::try_from(raw_h)
+        .unwrap_or(area.height)
+        .clamp(min_h, area.height);
+    let x = area.x.saturating_add(area.width.saturating_sub(width) / 2);
+    let y = area
+        .y
+        .saturating_add(area.height.saturating_sub(height) / 2);
+    Rect {
+        x,
+        y,
+        width,
+        height,
+    }
+}
 
+fn build_repo_detail_lines<'a>(
+    repo: &'a crate::domain::Repository,
+    list_names: &[&'a str],
+) -> Vec<Line<'a>> {
     let desc = repo
         .description
         .as_deref()
         .filter(|s| !s.is_empty())
         .unwrap_or("No description.");
-    let lang = repo.primary_language.as_deref().unwrap_or("Unknown");
-    let topics = if repo.topics.is_empty() {
-        "None".to_owned()
-    } else {
-        repo.topics.join(", ")
-    };
-    let list_names = state.list_names_for_repo(repo);
-    let memberships = if list_names.is_empty() {
-        "Uncategorized".to_owned()
-    } else {
-        list_names
-            .iter()
-            .map(|name| format!("[{name}]"))
-            .collect::<Vec<_>>()
-            .join(" ")
-    };
 
-    let lines = vec![
+    let mut badge_spans = vec![Span::styled(
+        format!(" Stars: {} ", repo.stargazer_count),
+        theme::badge_stars(),
+    )];
+    if let Some(lang) = repo.primary_language.as_deref().filter(|s| !s.is_empty()) {
+        badge_spans.push(Span::raw(" "));
+        badge_spans.push(Span::styled(format!(" {lang} "), theme::badge_language()));
+    }
+
+    let mut lines: Vec<Line<'a>> = vec![
         Line::from(Span::styled(&repo.name_with_owner, theme::header_title())),
-        Line::from(""),
-        Line::from(Span::styled("Description:", theme::muted())),
-        Line::from(desc),
-        Line::from(""),
-        Line::from(vec![
-            Span::styled("Language: ", theme::muted()),
-            Span::raw(lang),
-            Span::styled("   Stars: ", theme::muted()),
-            Span::raw(repo.stargazer_count.to_string()),
-        ]),
-        Line::from(vec![
-            Span::styled("Lists: ", theme::muted()),
-            Span::raw(memberships),
-        ]),
-        Line::from(vec![
-            Span::styled("Topics: ", theme::muted()),
-            Span::raw(topics),
-        ]),
+        Line::from(badge_spans),
         Line::from(vec![
             Span::styled("URL: ", theme::muted()),
             Span::styled(&repo.url, theme::key_hint()),
         ]),
         Line::from(""),
-        Line::from(vec![
-            Span::styled("[j/k] ", theme::key_hint()),
-            Span::raw("Scroll   "),
-            Span::styled("[Esc/q/Enter/i] ", theme::key_hint()),
-            Span::raw("Close"),
-        ]),
     ];
 
-    let base_title = " Repository Details ";
-    let dims = compute_paragraph_modal_dims(base_title, &lines, frame.area());
-    let total_rows = lines_wrapped_height(&lines, dims.inner_width);
-    let max_scroll = total_rows.saturating_sub(dims.inner_height);
+    let mut list_spans = vec![Span::styled("Lists: ", theme::section_label())];
+    if list_names.is_empty() {
+        list_spans.push(Span::styled("Uncategorized", theme::muted()));
+    } else {
+        for (idx, name) in list_names.iter().enumerate() {
+            if idx > 0 {
+                list_spans.push(Span::raw(" "));
+            }
+            list_spans.push(Span::styled(format!(" {name} "), theme::badge_list()));
+        }
+    }
+    lines.push(Line::from(list_spans));
+
+    if !repo.topics.is_empty() {
+        let mut topic_spans = vec![Span::styled("Topics: ", theme::section_label())];
+        for (idx, topic) in repo.topics.iter().enumerate() {
+            if idx > 0 {
+                topic_spans.push(Span::raw(" "));
+            }
+            topic_spans.push(Span::styled(format!(" #{topic} "), theme::badge_topic()));
+        }
+        lines.push(Line::from(topic_spans));
+    }
+
+    lines.push(Line::from(""));
+    lines.push(Line::from(Span::styled(
+        "Description",
+        theme::section_label(),
+    )));
+    lines.push(Line::from(desc));
+    lines
+}
+
+fn render_repo_detail(frame: &mut Frame, state: &AppState, scroll: u16) {
+    let Some(repo) = state.selected_repository() else {
+        return;
+    };
+
+    let list_names = state.list_names_for_repo(repo);
+    let lines = build_repo_detail_lines(repo, &list_names);
+
+    let rect = compute_detail_modal_rect(frame.area(), state.detail_modal_size_pct);
+    let inner_width = rect.width.saturating_sub(2).max(1);
+    // Reserve 2 rows for borders + 1 row for pinned footer
+    let body_height = rect.height.saturating_sub(3).max(1);
+    let total_rows = lines_wrapped_height(&lines, inner_width);
+    let max_scroll = total_rows.saturating_sub(body_height);
     let clamped_scroll = scroll.min(max_scroll);
 
-    frame.render_widget(Clear, dims.rect);
-    let widget = Paragraph::new(lines)
-        .block(
-            Block::default()
-                .title(base_title)
-                .borders(Borders::ALL)
-                .border_type(BorderType::Rounded)
-                .border_style(theme::modal_border()),
+    let scroll_cue = if max_scroll > 0 {
+        let up = if clamped_scroll > 0 { "↑" } else { " " };
+        let down = if clamped_scroll < max_scroll {
+            "↓"
+        } else {
+            " "
+        };
+        format!(
+            " {up}{down} {}/{} · {}% ",
+            clamped_scroll.saturating_add(1),
+            max_scroll.saturating_add(1),
+            state.detail_modal_size_pct
         )
+    } else {
+        format!(" {}% ", state.detail_modal_size_pct)
+    };
+
+    let block = Block::default()
+        .title(" Repository Details ")
+        .title_top(Line::from(Span::styled(scroll_cue, theme::muted())).right_aligned())
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(theme::modal_border());
+
+    frame.render_widget(Clear, rect);
+    let inner = block.inner(rect);
+    frame.render_widget(block, rect);
+
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Min(1), Constraint::Length(1)])
+        .split(inner);
+
+    let body = Paragraph::new(lines)
         .wrap(Wrap { trim: true })
         .scroll((clamped_scroll, 0));
-    frame.render_widget(widget, dims.rect);
+    frame.render_widget(body, chunks[0]);
+
+    let footer = Paragraph::new(Line::from(vec![
+        Span::styled("[j/k/PgUp/PgDn] ", theme::key_hint()),
+        Span::raw("Scroll  "),
+        Span::styled("[+/-/0] ", theme::key_hint()),
+        Span::raw("Resize  "),
+        Span::styled("[Esc/q/Enter/i] ", theme::key_hint()),
+        Span::raw("Close"),
+    ]));
+    frame.render_widget(footer, chunks[1]);
 }
 
 #[cfg(test)]
@@ -836,9 +913,11 @@ mod tests {
         assert!(text.contains("Repository Details"));
         assert!(text.contains("ratatui/ratatui"));
         assert!(text.contains("12345"));
-        assert!(text.contains("[Rust]"));
-        assert!(text.contains("tui, terminal"));
+        assert!(text.contains("Rust"));
+        assert!(text.contains("#tui"));
+        assert!(text.contains("#terminal"));
         assert!(text.contains("https://github.com/ratatui/ratatui"));
+        assert!(text.contains("[+/-/0]"));
     }
 
     #[test]
