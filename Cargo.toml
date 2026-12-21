@@ -9,13 +9,7 @@ readme = "README.md"
 repository = "https://github.com/subhatav/gh-starry"
 keywords = ["github", "stars", "rust", "tui"]
 categories = ["command-line-utilities"]
-exclude = [
-    "/.github/",
-    "/specs/",
-    "/AGENTS.md",
-    "/deny.toml",
-    "/tests/",
-]
+exclude = ["/.github/", "/specs/", "/AGENTS.md", "/deny.toml", "/tests/"]
 
 [dependencies]
 anyhow = "1.0"
