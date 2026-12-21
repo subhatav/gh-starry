@@ -12,7 +12,7 @@ A fast, lean Rust TUI for organizing, sorting, and reordering GitHub Star Lists 
 
 ## Installation
 
-Requires Rust 1.85+ (Rust 2024 edition):
+Requires Rust 1.88+ (2024 edition):
 
 ```sh
 git clone https://github.com/subhatav/gh-starry.git

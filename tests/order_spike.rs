@@ -47,13 +47,14 @@ async fn verify_star_list_order_and_pacing() -> Result<()> {
                 .repos
                 .iter()
                 .find(|r| r.id == *repo_id)
-                .map_or_default(|r| {
+                .map(|r| {
                     r.list_ids
                         .iter()
                         .filter(|id| **id != list_id)
                         .cloned()
                         .collect()
-                });
+                })
+                .unwrap_or_default();
 
             // 1. Remove from target list while strictly preserving all other lists.
             client
@@ -75,7 +76,8 @@ async fn verify_star_list_order_and_pacing() -> Result<()> {
             .lists
             .iter()
             .find(|l| l.id == list_id)
-            .map_or_default(|l| l.repo_ids.iter().take(3).cloned().collect());
+            .map(|l| l.repo_ids.iter().take(3).cloned().collect())
+            .unwrap_or_default();
         println!("Applied sequence: {sample_repo_ids:?}");
         println!("Observed GraphQL order: {observed:?}");
     }

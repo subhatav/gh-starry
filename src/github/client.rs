@@ -247,13 +247,17 @@ impl GitHubClient {
                     updated_at: edge.node.updated_at,
                     starred_at: edge.starred_at,
                     url: edge.node.url,
-                    topics: edge.node.repository_topics.map_or_default(|conn| {
-                        conn.nodes
-                            .into_iter()
-                            .flatten()
-                            .map(|n| n.topic.name)
-                            .collect()
-                    }),
+                    topics: edge
+                        .node
+                        .repository_topics
+                        .map(|conn| {
+                            conn.nodes
+                                .into_iter()
+                                .flatten()
+                                .map(|n| n.topic.name)
+                                .collect()
+                        })
+                        .unwrap_or_default(),
                     list_ids: Vec::new(),
                 });
             }
@@ -332,7 +336,8 @@ impl GitHubClient {
             .await?;
         let updated = data
             .update_user_lists_for_item
-            .map_or_default(|payload| payload.lists.into_iter().map(|l| l.id).collect());
+            .map(|payload| payload.lists.into_iter().map(|l| l.id).collect())
+            .unwrap_or_default();
         Ok(updated)
     }
 
