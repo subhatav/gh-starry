@@ -15,6 +15,15 @@ pub const MAX_SIDEBAR_PCT: u16 = 45;
 /// Interactive `[` / `]` resize step in percentage points.
 pub const SIDEBAR_RESIZE_STEP: u16 = 2;
 
+/// Default Repo Detail modal proportional size percentage.
+pub const DEFAULT_DETAIL_MODAL_PCT: u16 = 70;
+/// Minimum Repo Detail modal proportional size percentage.
+pub const MIN_DETAIL_MODAL_PCT: u16 = 50;
+/// Maximum Repo Detail modal proportional size percentage.
+pub const MAX_DETAIL_MODAL_PCT: u16 = 95;
+/// Interactive `+` / `-` Repo Detail modal resize step in percentage points.
+pub const DETAIL_MODAL_STEP_PCT: u16 = 5;
+
 /// Active pane focus in the 2-pane TUI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PaneFocus {
@@ -193,7 +202,10 @@ pub struct AppState {
     pub staged_orders: HashMap<String, Vec<String>>,
     pub filter_query: String,
     pub filter_editing: bool,
+    pub terminal_width: u16,
+    pub terminal_height: u16,
     pub sidebar_width_pct: u16,
+    pub detail_modal_size_pct: u16,
     pub sync_status: SyncStatus,
     pub sync_progress: Option<SyncProgress>,
     pub spinner_frame: usize,
@@ -220,7 +232,10 @@ impl Default for AppState {
             staged_orders: HashMap::new(),
             filter_query: String::new(),
             filter_editing: false,
+            terminal_width: 120,
+            terminal_height: 40,
             sidebar_width_pct: DEFAULT_SIDEBAR_PCT,
+            detail_modal_size_pct: DEFAULT_DETAIL_MODAL_PCT,
             sync_status: SyncStatus::default(),
             sync_progress: None,
             spinner_frame: 0,

@@ -36,6 +36,41 @@ pub fn compute_sidebar_width(total_width: u16, pct: u16) -> u16 {
     u16::try_from(clamped).unwrap_or(min_allowed)
 }
 
+/// Computes the exact `(min_pct, max_pct)` percentage bounds within
+/// `[MIN_SIDEBAR_PCT, MAX_SIDEBAR_PCT]` that correspond to the effective visual
+/// sidebar width bounds for `total_width`. Clamping `sidebar_width_pct` to this
+/// range prevents dead overshoot so reversing resize direction responds on the
+/// very first keypress.
+#[must_use]
+pub fn effective_sidebar_pct_bounds(total_width: u16) -> (u16, u16) {
+    let min_w = compute_sidebar_width(total_width, crate::app::state::MIN_SIDEBAR_PCT);
+    let max_w = compute_sidebar_width(total_width, crate::app::state::MAX_SIDEBAR_PCT);
+
+    let mut effective_min = crate::app::state::MIN_SIDEBAR_PCT;
+    for pct in crate::app::state::MIN_SIDEBAR_PCT..=crate::app::state::MAX_SIDEBAR_PCT {
+        if compute_sidebar_width(total_width, pct) == min_w {
+            effective_min = pct;
+        } else {
+            break;
+        }
+    }
+
+    let mut effective_max = crate::app::state::MAX_SIDEBAR_PCT;
+    for pct in (crate::app::state::MIN_SIDEBAR_PCT..=crate::app::state::MAX_SIDEBAR_PCT).rev() {
+        if compute_sidebar_width(total_width, pct) == max_w {
+            effective_max = pct;
+        } else {
+            break;
+        }
+    }
+
+    if effective_min > effective_max {
+        (effective_max, effective_max)
+    } else {
+        (effective_min, effective_max)
+    }
+}
+
 /// Computes `(lists_page_size, repos_page_size)` from the terminal height using
 /// the exact root layout geometry (1 header row + 6 bottom rows + 4 Views rows +
 /// pane borders and table header), clamped to at least 1 row each.

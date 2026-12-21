@@ -13,7 +13,12 @@ pub enum Action {
     ToggleFocus,
     ResizeSidebarShrink,
     ResizeSidebarGrow,
+    ResizeModalGrow,
+    ResizeModalShrink,
+    ResizeModalReset,
     ViewportResized {
+        terminal_width: u16,
+        terminal_height: u16,
         lists_page_size: usize,
         repos_page_size: usize,
     },

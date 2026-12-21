@@ -1,7 +1,7 @@
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Paragraph, Wrap};
+use ratatui::widgets::Paragraph;
 
 use crate::app::{AppState, PaneFocus, SidebarEntry};
 use crate::domain::Repository;
@@ -144,7 +144,27 @@ fn build_ribbon_line(ctx: RibbonContext) -> Line<'static> {
     }
 }
 
-/// Renders the bottom detail pane (selected repository wrapped description + memberships)
+/// Collapses whitespace/newlines to single spaces and truncates `text` to at most
+/// `max_chars` characters on valid UTF-8 boundaries, appending `"..."` when truncated.
+#[must_use]
+pub fn truncate_single_line(text: &str, max_chars: usize) -> String {
+    if max_chars == 0 {
+        return String::new();
+    }
+    let normalized = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let char_count = normalized.chars().count();
+    if char_count <= max_chars {
+        return normalized;
+    }
+    if max_chars <= 3 {
+        return ".".repeat(max_chars);
+    }
+    let mut out: String = normalized.chars().take(max_chars - 3).collect();
+    out.push_str("...");
+    out
+}
+
+/// Renders the bottom detail pane (selected repository single-line truncated description + memberships)
 /// and the contextual keybinding footer (status and rate limit live in the Top Header Bar).
 pub fn render(frame: &mut Frame, area: Rect, state: &AppState, selected_repo: Option<&Repository>) {
     let chunks = Layout::default()
@@ -152,12 +172,15 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState, selected_repo: Op
         .constraints([Constraint::Length(5), Constraint::Length(1)])
         .split(area);
 
+    let inner_width = usize::from(chunks[0].width.saturating_sub(2));
+
     let (title, lines) = if let Some(repo) = selected_repo {
-        let desc = repo
+        let raw_desc = repo
             .description
             .as_deref()
             .filter(|s| !s.is_empty())
             .unwrap_or("No description.");
+        let desc = truncate_single_line(raw_desc, inner_width);
         let list_names = state.list_names_for_repo(repo);
         let memberships = if list_names.is_empty() {
             "Uncategorized".to_owned()
@@ -168,19 +191,21 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState, selected_repo: Op
                 .collect::<Vec<_>>()
                 .join(" ")
         };
-        let mut header_parts = vec![
-            Span::styled("Lists: ", theme::muted()),
-            Span::raw(memberships),
-        ];
-        if !repo.topics.is_empty() {
-            header_parts.push(Span::styled(
-                format!("  |  Topics: {}", repo.topics.join(", ")),
-                theme::muted(),
-            ));
-        }
+        let meta_line = if repo.topics.is_empty() {
+            format!("Lists: {memberships}")
+        } else {
+            format!(
+                "Lists: {memberships}  |  Topics: {}",
+                repo.topics.join(", ")
+            )
+        };
+        let truncated_meta = truncate_single_line(&meta_line, inner_width);
         (
             format!(" {} ", repo.name_with_owner),
-            vec![Line::from(header_parts), Line::from(desc)],
+            vec![
+                Line::from(Span::styled(truncated_meta, theme::muted())),
+                Line::from(desc),
+            ],
         )
     } else {
         (
@@ -192,9 +217,7 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState, selected_repo: Op
         )
     };
 
-    let detail = Paragraph::new(lines)
-        .block(theme::rounded_block(&title, false))
-        .wrap(Wrap { trim: true });
+    let detail = Paragraph::new(lines).block(theme::rounded_block(&title, false));
     frame.render_widget(detail, chunks[0]);
 
     let ribbon_ctx = RibbonContext::from_state(state);
@@ -248,9 +271,19 @@ mod tests {
             .collect();
 
         assert!(text.contains("owner/long-desc-repo"));
-        assert!(text.contains("multiple lines"));
+        assert!(text.contains("..."));
+        assert!(!text.contains("multiple lines"));
         assert!(!text.contains("Rate Limit"));
         assert!(!text.contains("4999/5000"));
+    }
+
+    #[test]
+    fn truncate_single_line_handles_unicode_and_small_widths() {
+        assert_eq!(truncate_single_line("hello\nworld", 20), "hello world");
+        assert_eq!(truncate_single_line("abcdef", 5), "ab...");
+        assert_eq!(truncate_single_line("abcdef", 3), "...");
+        assert_eq!(truncate_single_line("café résumé", 7), "café...");
+        assert_eq!(truncate_single_line("abc", 0), "");
     }
 
     #[test]

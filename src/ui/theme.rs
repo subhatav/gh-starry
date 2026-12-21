@@ -102,6 +102,47 @@ pub fn modal_border() -> Style {
         .add_modifier(Modifier::BOLD)
 }
 
+/// Styled badge for star count in the Repo Detail modal.
+#[must_use]
+pub fn badge_stars() -> Style {
+    Style::default()
+        .bg(Color::Yellow)
+        .fg(Color::Black)
+        .add_modifier(Modifier::BOLD)
+}
+
+/// Styled badge for primary programming language in the Repo Detail modal.
+#[must_use]
+pub fn badge_language() -> Style {
+    Style::default()
+        .bg(Color::Blue)
+        .fg(Color::White)
+        .add_modifier(Modifier::BOLD)
+}
+
+/// Styled badge for repository topics in the Repo Detail modal.
+#[must_use]
+pub fn badge_topic() -> Style {
+    Style::default().bg(Color::DarkGray).fg(Color::Cyan)
+}
+
+/// Styled badge for Star List memberships in the Repo Detail modal.
+#[must_use]
+pub fn badge_list() -> Style {
+    Style::default()
+        .bg(Color::Magenta)
+        .fg(Color::White)
+        .add_modifier(Modifier::BOLD)
+}
+
+/// Section heading style inside modals.
+#[must_use]
+pub fn section_label() -> Style {
+    Style::default()
+        .fg(Color::White)
+        .add_modifier(Modifier::BOLD)
+}
+
 /// Highlighted bottom ribbon style for Selection Mode.
 #[must_use]
 pub fn selection_ribbon() -> Style {

@@ -77,7 +77,7 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
 
     let center_span = if state.mutation_in_flight {
         Span::styled("[Saving...]", theme::loading_style())
-    } else if state.sync_status == SyncStatus::Loading {
+    } else if state.sync_status == SyncStatus::Loading && state.has_synced_once {
         let spinner = state.spinner_glyph();
         let summary = state.sync_progress.as_ref().map_or_else(
             || "Syncing...".to_owned(),
@@ -184,12 +184,27 @@ mod tests {
             repos_total: None,
         });
 
+        // Initial boot (has_synced_once = false): header must stay clean (no duplicate loader)
         let backend = TestBackend::new(100, 1);
         let mut terminal = Terminal::new(backend).expect("test backend");
         terminal
             .draw(|f| render(f, f.area(), &state))
             .expect("draw header");
+        let initial_line: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(ratatui::buffer::Cell::symbol)
+            .collect();
+        assert!(!initial_line.contains('⠹'));
+        assert!(!initial_line.contains("Star Lists: 4/12"));
 
+        // Background refresh (has_synced_once = true): header shows animated spinner & progress
+        state.has_synced_once = true;
+        terminal
+            .draw(|f| render(f, f.area(), &state))
+            .expect("draw header");
         let line: String = terminal
             .backend()
             .buffer()
