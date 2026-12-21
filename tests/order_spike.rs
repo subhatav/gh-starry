@@ -1,7 +1,7 @@
 use std::time::Duration;
 
-use anyhow::{bail, Context, Result};
-use gh_starry::github::{resolve_token, GitHubClient};
+use anyhow::{Context, Result, bail};
+use gh_starry::github::{GitHubClient, resolve_token};
 
 /// Manual verification spike to empirically confirm:
 /// 1. GitHub.com Star List display order (LIFO vs FIFO) after sequential remove/re-add mutations.

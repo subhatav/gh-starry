@@ -1,6 +1,6 @@
+use ratatui::Frame;
 use ratatui::layout::{Constraint, Rect};
 use ratatui::widgets::{Block, Borders, Cell, Paragraph, Row, Table, TableState};
-use ratatui::Frame;
 
 use crate::app::{AppState, PaneFocus, SidebarEntry, SyncStatus};
 use crate::ui::theme;

@@ -3,8 +3,8 @@ pub mod lists_pane;
 pub mod repos_pane;
 pub mod theme;
 
-use ratatui::layout::{Constraint, Direction, Layout};
 use ratatui::Frame;
+use ratatui::layout::{Constraint, Direction, Layout};
 
 use crate::app::AppState;
 

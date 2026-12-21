@@ -1,16 +1,16 @@
 use std::collections::HashMap;
 
-use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION, CONTENT_TYPE, USER_AGENT};
-use serde::de::DeserializeOwned;
+use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue, USER_AGENT};
 use serde::Serialize;
+use serde::de::DeserializeOwned;
 use serde_json::json;
 use thiserror::Error;
 
 use crate::domain::{RateLimit, Repository, StarList, SyncSnapshot};
 use crate::github::queries::{
-    GraphQlRequest, GraphQlResponse, ListItemsPageData, RateLimitDto, StarredReposData,
-    UpdateUserListsData, UserListsData, FETCH_LIST_ITEMS_QUERY, FETCH_STARRED_REPOS_QUERY,
-    FETCH_USER_LISTS_QUERY, UPDATE_USER_LISTS_FOR_ITEM_MUTATION,
+    FETCH_LIST_ITEMS_QUERY, FETCH_STARRED_REPOS_QUERY, FETCH_USER_LISTS_QUERY, GraphQlRequest,
+    GraphQlResponse, ListItemsPageData, RateLimitDto, StarredReposData,
+    UPDATE_USER_LISTS_FOR_ITEM_MUTATION, UpdateUserListsData, UserListsData,
 };
 
 const GITHUB_GRAPHQL_ENDPOINT: &str = "https://api.github.com/graphql";
@@ -85,15 +85,15 @@ impl GitHubClient {
             });
         }
         let parsed: GraphQlResponse<T> = response.json().await?;
-        if let Some(errors) = parsed.errors {
-            if !errors.is_empty() {
-                let joined = errors
-                    .into_iter()
-                    .map(|e| e.message)
-                    .collect::<Vec<_>>()
-                    .join("; ");
-                return Err(GitHubError::GraphQl(joined));
-            }
+        if let Some(errors) = parsed.errors
+            && !errors.is_empty()
+        {
+            let joined = errors
+                .into_iter()
+                .map(|e| e.message)
+                .collect::<Vec<_>>()
+                .join("; ");
+            return Err(GitHubError::GraphQl(joined));
         }
         parsed.data.ok_or(GitHubError::MissingData)
     }

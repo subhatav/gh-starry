@@ -1,8 +1,8 @@
 [package]
 name = "gh-starry"
 version = "0.1.0"
-edition = "2021"
-description = "A fast, lean, keyboard-first Rust TUI for organizing and reordering GitHub Star Lists directly on GitHub.com."
+edition = "2024"
+description = "A fast and lean TUI in Rust for organizing GitHub Star lists."
 
 [dependencies]
 anyhow = "1.0"

@@ -5,14 +5,14 @@ use anyhow::{Context, Result};
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use crossterm::execute;
 use crossterm::terminal::{
-    disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen,
+    EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
 };
-use ratatui::backend::CrosstermBackend;
 use ratatui::Terminal;
+use ratatui::backend::CrosstermBackend;
 use tokio::sync::mpsc;
 
-use gh_starry::app::{update, Action, AppState, Effect};
-use gh_starry::github::{resolve_token, GitHubClient};
+use gh_starry::app::{Action, AppState, Effect, update};
+use gh_starry::github::{GitHubClient, resolve_token};
 use gh_starry::ui;
 
 struct TerminalGuard {
@@ -114,13 +114,12 @@ async fn main() -> Result<()> {
             dispatch_effects(effects, &client, &tx);
         }
 
-        if event::poll(Duration::from_millis(50)).context("failed to poll terminal events")? {
-            if let Event::Key(key) = event::read().context("failed to read terminal event")? {
-                if let Some(action) = map_key_to_action(key) {
-                    let effects = update(&mut state, action);
-                    dispatch_effects(effects, &client, &tx);
-                }
-            }
+        if event::poll(Duration::from_millis(50)).context("failed to poll terminal events")?
+            && let Event::Key(key) = event::read().context("failed to read terminal event")?
+            && let Some(action) = map_key_to_action(key)
+        {
+            let effects = update(&mut state, action);
+            dispatch_effects(effects, &client, &tx);
         }
     }
 
