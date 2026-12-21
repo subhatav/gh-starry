@@ -1,18 +1,26 @@
 use crate::app::state::PushProgress;
-use crate::domain::{RateLimit, StarList, SyncSnapshot};
+use crate::domain::{RateLimit, StarList, SyncProgress, SyncSnapshot};
 
 /// User and asynchronous system actions processed by the pure `update` function.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     MoveDown,
     MoveUp,
+    PageDown,
+    PageUp,
     FocusLists,
     FocusRepos,
     ToggleFocus,
     ResizeSidebarShrink,
     ResizeSidebarGrow,
+    ViewportResized {
+        lists_page_size: usize,
+        repos_page_size: usize,
+    },
     OpenRepoDetail,
+    Tick,
     Refresh,
+    SyncProgress(SyncProgress),
     SyncSucceeded(SyncSnapshot),
     SyncFailed(String),
     ToggleMultiSelect,

@@ -1,7 +1,10 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::domain::{RateLimit, Repository, StarList, matches_filter};
+use crate::domain::{RateLimit, Repository, StarList, SyncProgress, matches_filter};
 use crate::export::{ExportFormat, ExportScope};
+
+/// 10-frame Braille spinner used during initial sync and manual refresh.
+pub const SPINNER_FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
 /// Default left sidebar width as a percentage of terminal width.
 pub const DEFAULT_SIDEBAR_PCT: u16 = 30;
@@ -175,6 +178,7 @@ pub enum ModalState {
 
 /// Complete in-memory TUI application state.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct AppState {
     pub viewer_login: Option<String>,
     pub lists: Vec<StarList>,
@@ -189,6 +193,11 @@ pub struct AppState {
     pub filter_editing: bool,
     pub sidebar_width_pct: u16,
     pub sync_status: SyncStatus,
+    pub sync_progress: Option<SyncProgress>,
+    pub spinner_frame: usize,
+    pub has_synced_once: bool,
+    pub lists_page_size: usize,
+    pub repos_page_size: usize,
     pub modal: ModalState,
     pub toast: Option<Toast>,
     pub mutation_in_flight: bool,
@@ -211,6 +220,11 @@ impl Default for AppState {
             filter_editing: false,
             sidebar_width_pct: DEFAULT_SIDEBAR_PCT,
             sync_status: SyncStatus::default(),
+            sync_progress: None,
+            spinner_frame: 0,
+            has_synced_once: false,
+            lists_page_size: 10,
+            repos_page_size: 20,
             modal: ModalState::default(),
             toast: None,
             mutation_in_flight: false,
@@ -224,6 +238,12 @@ impl AppState {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Returns the current Braille spinner glyph for the active `spinner_frame`.
+    #[must_use]
+    pub fn spinner_glyph(&self) -> &'static str {
+        SPINNER_FRAMES[self.spinner_frame % SPINNER_FRAMES.len()]
     }
 
     /// Returns all sidebar entries in display order: `AllStars`, `Uncategorized`, then user lists.

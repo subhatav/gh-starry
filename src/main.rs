@@ -1,6 +1,6 @@
 use std::io::{self, Stdout};
 use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -119,6 +119,8 @@ fn map_key_to_action(key: KeyEvent, state: &AppState) -> Option<Action> {
         ModalState::None => match key.code {
             KeyCode::Char('j') | KeyCode::Down => Some(Action::MoveDown),
             KeyCode::Char('k') | KeyCode::Up => Some(Action::MoveUp),
+            KeyCode::PageDown => Some(Action::PageDown),
+            KeyCode::PageUp => Some(Action::PageUp),
             KeyCode::Char('h') | KeyCode::Left => Some(Action::FocusLists),
             KeyCode::Char('l') | KeyCode::Right => Some(Action::FocusRepos),
             KeyCode::Tab => Some(Action::ToggleFocus),
@@ -240,7 +242,14 @@ fn dispatch_github_effect(
     match effect {
         Effect::FetchAll => {
             tokio::spawn(async move {
-                let action = match client_clone.fetch_all().await {
+                let progress_tx = tx_clone.clone();
+                let action = match client_clone
+                    .fetch_all_with_progress(|progress| {
+                        let _ =
+                            progress_tx.send(RuntimeMsg::Action(Action::SyncProgress(progress)));
+                    })
+                    .await
+                {
                     Ok(snapshot) => Action::SyncSucceeded(snapshot),
                     Err(err) => Action::SyncFailed(err.to_string()),
                 };
@@ -347,6 +356,17 @@ async fn main() -> Result<()> {
     let mut guard = TerminalGuard::enter()?;
 
     let mut state = AppState::new();
+    if let Ok(size) = guard.terminal.size() {
+        let (lists_page_size, repos_page_size) = ui::compute_pane_page_sizes(size.height);
+        let _ = update(
+            &mut state,
+            Action::ViewportResized {
+                lists_page_size,
+                repos_page_size,
+            },
+        );
+    }
+
     let (tx, mut rx) = mpsc::unbounded_channel::<RuntimeMsg>();
 
     if client.is_some() {
@@ -361,6 +381,9 @@ async fn main() -> Result<()> {
             error: None,
         };
     }
+
+    let mut last_tick = Instant::now();
+    let tick_rate = Duration::from_millis(100);
 
     while !state.should_quit {
         guard
@@ -383,12 +406,33 @@ async fn main() -> Result<()> {
             dispatch_effects(effects, client.as_ref(), &tx);
         }
 
-        if event::poll(Duration::from_millis(50)).context("failed to poll terminal events")?
-            && let Event::Key(key) = event::read().context("failed to read terminal event")?
-            && let Some(action) = map_key_to_action(key, &state)
-        {
-            let effects = update(&mut state, action);
+        if last_tick.elapsed() >= tick_rate {
+            let effects = update(&mut state, Action::Tick);
             dispatch_effects(effects, client.as_ref(), &tx);
+            last_tick = Instant::now();
+        }
+
+        if event::poll(Duration::from_millis(50)).context("failed to poll terminal events")? {
+            match event::read().context("failed to read terminal event")? {
+                Event::Key(key) => {
+                    if let Some(action) = map_key_to_action(key, &state) {
+                        let effects = update(&mut state, action);
+                        dispatch_effects(effects, client.as_ref(), &tx);
+                    }
+                }
+                Event::Resize(_cols, rows) => {
+                    let (lists_page_size, repos_page_size) = ui::compute_pane_page_sizes(rows);
+                    let effects = update(
+                        &mut state,
+                        Action::ViewportResized {
+                            lists_page_size,
+                            repos_page_size,
+                        },
+                    );
+                    dispatch_effects(effects, client.as_ref(), &tx);
+                }
+                _ => {}
+            }
         }
     }
 
