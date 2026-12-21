@@ -56,6 +56,8 @@ pub enum Action {
     ModalBackspace,
     ModalMoveDown,
     ModalMoveUp,
+    ModalPageDown,
+    ModalPageUp,
     ModalToggle,
     ModalConfirm,
     ModalCancel,

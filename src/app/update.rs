@@ -266,7 +266,7 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
                     let max_idx = SortMode::ALL.len().saturating_sub(1);
                     *selected = (*selected + 1).min(max_idx);
                 }
-                ModalState::RepoDetail { scroll } => {
+                ModalState::RepoDetail { scroll } | ModalState::Help { scroll } => {
                     *scroll = scroll.saturating_add(1);
                 }
                 _ => {}
@@ -278,8 +278,37 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
                 ModalState::ManageLists { selected, .. } | ModalState::SortPicker { selected } => {
                     *selected = selected.saturating_sub(1);
                 }
-                ModalState::RepoDetail { scroll } => {
+                ModalState::RepoDetail { scroll } | ModalState::Help { scroll } => {
                     *scroll = scroll.saturating_sub(1);
+                }
+                _ => {}
+            }
+            Vec::new()
+        }
+        Action::ModalPageDown => {
+            const PAGE_STEP: u16 = 5;
+            match &mut state.modal {
+                ModalState::ManageLists {
+                    entries, selected, ..
+                } => {
+                    let max_idx = entries.len().saturating_sub(1);
+                    *selected = selected.saturating_add(usize::from(PAGE_STEP)).min(max_idx);
+                }
+                ModalState::RepoDetail { scroll } | ModalState::Help { scroll } => {
+                    *scroll = scroll.saturating_add(PAGE_STEP);
+                }
+                _ => {}
+            }
+            Vec::new()
+        }
+        Action::ModalPageUp => {
+            const PAGE_STEP: u16 = 5;
+            match &mut state.modal {
+                ModalState::ManageLists { selected, .. } => {
+                    *selected = selected.saturating_sub(usize::from(PAGE_STEP));
+                }
+                ModalState::RepoDetail { scroll } | ModalState::Help { scroll } => {
+                    *scroll = scroll.saturating_sub(PAGE_STEP);
                 }
                 _ => {}
             }
@@ -571,7 +600,7 @@ fn handle_normal_action(state: &mut AppState, action: &Action) -> Vec<Effect> {
             Vec::new()
         }
         Action::ToggleHelp => {
-            state.modal = ModalState::Help;
+            state.modal = ModalState::Help { scroll: 0 };
             Vec::new()
         }
         Action::OpenAccountModal => {
@@ -735,7 +764,7 @@ fn handle_modal_backspace(state: &mut AppState) {
 #[allow(clippy::too_many_lines)]
 fn handle_modal_confirm(state: &mut AppState) -> Vec<Effect> {
     match std::mem::take(&mut state.modal) {
-        ModalState::None | ModalState::Help | ModalState::RepoDetail { .. } => Vec::new(),
+        ModalState::None | ModalState::Help { .. } | ModalState::RepoDetail { .. } => Vec::new(),
         ModalState::CreateList { name, .. } => {
             let trimmed = name.trim().to_owned();
             if trimmed.is_empty() {
@@ -1500,7 +1529,7 @@ mod tests {
 
         // Help overlay toggles cleanly
         let _ = update(&mut state, Action::ToggleHelp);
-        assert_eq!(state.modal, ModalState::Help);
+        assert_eq!(state.modal, ModalState::Help { scroll: 0 });
         let _ = update(&mut state, Action::ModalCancel);
         assert_eq!(state.modal, ModalState::None);
     }

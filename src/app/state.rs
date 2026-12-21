@@ -173,7 +173,9 @@ pub enum ModalState {
     RepoDetail {
         scroll: u16,
     },
-    Help,
+    Help {
+        scroll: u16,
+    },
 }
 
 /// Complete in-memory TUI application state.
