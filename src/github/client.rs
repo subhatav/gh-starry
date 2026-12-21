@@ -9,9 +9,10 @@ use thiserror::Error;
 use crate::domain::{RateLimit, Repository, StarList, SyncSnapshot};
 use crate::github::queries::{
     CREATE_USER_LIST_MUTATION, CreateUserListData, DELETE_USER_LIST_MUTATION, DeleteUserListData,
-    FETCH_LIST_ITEMS_QUERY, FETCH_STARRED_REPOS_QUERY, FETCH_USER_LISTS_QUERY, GraphQlRequest,
-    GraphQlResponse, ListItemsPageData, RateLimitDto, StarredReposData, UPDATE_USER_LIST_MUTATION,
-    UPDATE_USER_LISTS_FOR_ITEM_MUTATION, UpdateUserListData, UpdateUserListsData, UserListsData,
+    FETCH_LIST_ITEMS_QUERY, FETCH_STARRED_REPOS_QUERY, FETCH_USER_LISTS_QUERY,
+    FETCH_VIEWER_LOGIN_QUERY, GraphQlRequest, GraphQlResponse, ListItemsPageData, RateLimitDto,
+    StarredReposData, UPDATE_USER_LIST_MUTATION, UPDATE_USER_LISTS_FOR_ITEM_MUTATION,
+    UpdateUserListData, UpdateUserListsData, UserListsData, ViewerLoginData,
 };
 
 const GITHUB_GRAPHQL_ENDPOINT: &str = "https://api.github.com/graphql";
@@ -99,13 +100,23 @@ impl GitHubClient {
         parsed.data.ok_or(GitHubError::MissingData)
     }
 
+    /// Validates the token and returns the authenticated GitHub login (`viewer { login }`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GitHubError`] on invalid token (HTTP 401), network, or GraphQL failures.
+    pub async fn fetch_viewer_login(&self) -> Result<String, GitHubError> {
+        let data: ViewerLoginData = self.execute(FETCH_VIEWER_LOGIN_QUERY, json!({})).await?;
+        Ok(data.viewer.login)
+    }
+
     /// Fetches all user Star Lists, all paginated starred repositories, memberships, and rate limit.
     ///
     /// # Errors
     ///
     /// Returns [`GitHubError`] on network, HTTP, or GraphQL failures.
     pub async fn fetch_all(&self) -> Result<SyncSnapshot, GitHubError> {
-        let (lists, lists_rate_limit) = self.fetch_all_lists().await?;
+        let (lists, lists_rate_limit, viewer_login) = self.fetch_all_lists().await?;
         let (mut repos, repos_rate_limit) = self.fetch_all_starred_repos().await?;
         attach_list_memberships(&lists, &mut repos);
         let rate_limit = repos_rate_limit.or(lists_rate_limit).unwrap_or(RateLimit {
@@ -114,22 +125,29 @@ impl GitHubClient {
             reset_at: String::new(),
         });
         Ok(SyncSnapshot {
+            viewer_login,
             lists,
             repos,
             rate_limit,
         })
     }
 
-    async fn fetch_all_lists(&self) -> Result<(Vec<StarList>, Option<RateLimit>), GitHubError> {
+    async fn fetch_all_lists(
+        &self,
+    ) -> Result<(Vec<StarList>, Option<RateLimit>, Option<String>), GitHubError> {
         let mut lists = Vec::new();
         let mut cursor: Option<String> = None;
         let mut latest_rate_limit: Option<RateLimit>;
+        let mut viewer_login: Option<String> = None;
 
         loop {
             let data: UserListsData = self
                 .execute(FETCH_USER_LISTS_QUERY, json!({ "listsCursor": cursor }))
                 .await?;
             latest_rate_limit = Some(map_rate_limit(data.rate_limit));
+            if viewer_login.is_none() {
+                viewer_login = data.viewer.login;
+            }
 
             for node in data.viewer.lists.nodes.into_iter().flatten() {
                 let mut repo_ids: Vec<String> = node
@@ -165,7 +183,7 @@ impl GitHubClient {
             }
         }
 
-        Ok((lists, latest_rate_limit))
+        Ok((lists, latest_rate_limit, viewer_login))
     }
 
     async fn fetch_remaining_list_items(

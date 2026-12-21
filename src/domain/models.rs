@@ -36,6 +36,7 @@ pub struct RateLimit {
 /// A complete, consistent snapshot fetched from GitHub.com.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SyncSnapshot {
+    pub viewer_login: Option<String>,
     pub lists: Vec<StarList>,
     pub repos: Vec<Repository>,
     pub rate_limit: RateLimit,

@@ -1,5 +1,13 @@
 use serde::{Deserialize, Serialize};
 
+pub const FETCH_VIEWER_LOGIN_QUERY: &str = r"
+query FetchViewerLogin {
+  viewer {
+    login
+  }
+}
+";
+
 pub const FETCH_USER_LISTS_QUERY: &str = r"
 query FetchUserLists($listsCursor: String) {
   rateLimit {
@@ -8,6 +16,7 @@ query FetchUserLists($listsCursor: String) {
     resetAt
   }
   viewer {
+    login
     lists(first: 100, after: $listsCursor) {
       pageInfo {
         hasNextPage
@@ -188,7 +197,18 @@ pub struct UserListsData {
 }
 
 #[derive(Debug, Deserialize)]
+pub struct ViewerLoginData {
+    pub viewer: ViewerLoginDto,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ViewerLoginDto {
+    pub login: String,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct ViewerListsDto {
+    pub login: Option<String>,
     pub lists: ListsConnectionDto,
 }
 
@@ -352,6 +372,18 @@ pub struct DeletedListUserDto {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deserializes_viewer_login_response() {
+        let json = r#"{ "data": { "viewer": { "login": "octocat" } } }"#;
+        let parsed: Result<GraphQlResponse<ViewerLoginData>, _> = serde_json::from_str(json);
+        assert!(parsed.is_ok());
+        if let Ok(resp) = parsed
+            && let Some(data) = resp.data
+        {
+            assert_eq!(data.viewer.login, "octocat");
+        }
+    }
 
     #[test]
     fn deserializes_create_and_update_user_list_responses() {

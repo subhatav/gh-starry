@@ -35,6 +35,11 @@ pub enum Action {
     ExportCompleted(Result<String, String>),
     OpenSelectedInBrowser,
     BrowserOpenCompleted(Result<String, String>),
+    OpenAccountModal,
+    AccountAuthSucceeded {
+        login: String,
+    },
+    AccountAuthFailed(String),
     ToggleHelp,
     ModalChar(char),
     ModalBackspace,
@@ -93,5 +98,8 @@ pub enum Effect {
     },
     OpenInBrowser {
         url: String,
+    },
+    ValidateAndSwitchToken {
+        token: String,
     },
 }

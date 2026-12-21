@@ -151,12 +151,20 @@ pub enum ModalState {
         path: String,
         validation_error: Option<String>,
     },
+    AccountAuth {
+        input: String,
+        is_onboarding: bool,
+        validating: bool,
+        dirty_warning: Option<usize>,
+        error: Option<String>,
+    },
     Help,
 }
 
 /// Complete in-memory TUI application state.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct AppState {
+    pub viewer_login: Option<String>,
     pub lists: Vec<StarList>,
     pub repos: Vec<Repository>,
     pub rate_limit: Option<RateLimit>,

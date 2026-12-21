@@ -19,6 +19,9 @@ pub const DEFAULT_PUSH_PACING_MS: u64 = 250;
 pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
     match action {
         Action::SyncSucceeded(snapshot) => {
+            if let Some(login) = snapshot.viewer_login {
+                state.viewer_login = Some(login);
+            }
             state.lists = snapshot.lists;
             state.repos = snapshot.repos;
             state.rate_limit = Some(snapshot.rate_limit);
@@ -137,6 +140,34 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
             }
             Vec::new()
         }
+        Action::AccountAuthSucceeded { login } => {
+            state.lists.clear();
+            state.repos.clear();
+            state.rate_limit = None;
+            state.staged_orders.clear();
+            state.selected_repo_ids.clear();
+            state.filter_query.clear();
+            state.filter_editing = false;
+            state.selected_sidebar = 0;
+            state.selected_repo = 0;
+            state.focus = PaneFocus::Lists;
+            state.mutation_in_flight = false;
+            state.modal = ModalState::None;
+            state.viewer_login = Some(login.clone());
+            state.sync_status = SyncStatus::Loading;
+            state.toast = Some(Toast::success(format!("Authenticated as @{login}")));
+            vec![Effect::FetchAll]
+        }
+        Action::AccountAuthFailed(err_msg) => {
+            if let ModalState::AccountAuth {
+                validating, error, ..
+            } = &mut state.modal
+            {
+                *validating = false;
+                *error = Some(err_msg);
+            }
+            Vec::new()
+        }
         Action::ExportToggleScope => {
             let view_title = state.active_view_title();
             if let ModalState::Export {
@@ -236,6 +267,15 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
             Vec::new()
         }
         Action::ModalCancel => {
+            if matches!(
+                state.modal,
+                ModalState::AccountAuth {
+                    is_onboarding: true,
+                    ..
+                }
+            ) {
+                state.should_quit = true;
+            }
             state.modal = ModalState::None;
             Vec::new()
         }
@@ -442,6 +482,25 @@ fn handle_normal_action(state: &mut AppState, action: &Action) -> Vec<Effect> {
             state.modal = ModalState::Help;
             Vec::new()
         }
+        Action::OpenAccountModal => {
+            if state.mutation_in_flight {
+                state.toast = Some(Toast::info("Mutation already in flight..."));
+                return Vec::new();
+            }
+            let dirty_warning = if state.has_dirty_orders() {
+                Some(state.staged_orders.len())
+            } else {
+                None
+            };
+            state.modal = ModalState::AccountAuth {
+                input: String::new(),
+                is_onboarding: false,
+                validating: false,
+                dirty_warning,
+                error: None,
+            };
+            Vec::new()
+        }
         Action::Quit => {
             if state.has_dirty_orders() {
                 state.modal = ModalState::ConfirmQuit {
@@ -538,6 +597,12 @@ fn handle_modal_char(state: &mut AppState, ch: char) {
             path: name,
             validation_error,
             ..
+        }
+        | ModalState::AccountAuth {
+            input: name,
+            error: validation_error,
+            validating: false,
+            ..
         } => {
             name.push(ch);
             *validation_error = None;
@@ -560,6 +625,12 @@ fn handle_modal_backspace(state: &mut AppState) {
         | ModalState::Export {
             path: name,
             validation_error,
+            ..
+        }
+        | ModalState::AccountAuth {
+            input: name,
+            error: validation_error,
+            validating: false,
             ..
         } => {
             name.pop();
@@ -725,6 +796,43 @@ fn handle_modal_confirm(state: &mut AppState) -> Vec<Effect> {
                 path: trimmed,
                 content,
             }]
+        }
+        ModalState::AccountAuth {
+            input,
+            is_onboarding,
+            validating,
+            dirty_warning,
+            ..
+        } => {
+            if validating {
+                state.modal = ModalState::AccountAuth {
+                    input,
+                    is_onboarding,
+                    validating: true,
+                    dirty_warning,
+                    error: None,
+                };
+                return Vec::new();
+            }
+            let trimmed = input.trim().to_owned();
+            if trimmed.is_empty() {
+                state.modal = ModalState::AccountAuth {
+                    input,
+                    is_onboarding,
+                    validating: false,
+                    dirty_warning,
+                    error: Some("Token cannot be empty.".to_owned()),
+                };
+                return Vec::new();
+            }
+            state.modal = ModalState::AccountAuth {
+                input,
+                is_onboarding,
+                validating: true,
+                dirty_warning,
+                error: None,
+            };
+            vec![Effect::ValidateAndSwitchToken { token: trimmed }]
         }
     }
 }
@@ -977,6 +1085,7 @@ mod tests {
             },
         ];
         SyncSnapshot {
+            viewer_login: Some("octocat".to_owned()),
             lists,
             repos,
             rate_limit: RateLimit {
@@ -1301,6 +1410,90 @@ mod tests {
         let _ = update(&mut state, Action::ToggleHelp);
         assert_eq!(state.modal, ModalState::Help);
         let _ = update(&mut state, Action::ModalCancel);
+        assert_eq!(state.modal, ModalState::None);
+    }
+
+    #[test]
+    fn onboarding_modal_validates_empty_token_and_quits_on_esc() {
+        let mut state = AppState::new();
+        state.modal = ModalState::AccountAuth {
+            input: String::new(),
+            is_onboarding: true,
+            validating: false,
+            dirty_warning: None,
+            error: None,
+        };
+        assert_eq!(update(&mut state, Action::ModalConfirm), Vec::new());
+        assert!(matches!(
+            state.modal,
+            ModalState::AccountAuth { error: Some(_), .. }
+        ));
+
+        let _ = update(&mut state, Action::ModalCancel);
+        assert!(state.should_quit);
+    }
+
+    #[test]
+    fn account_switch_warns_when_dirty_and_clears_state_on_success() {
+        let mut state = AppState::new();
+        let _ = update(&mut state, Action::SyncSucceeded(sample_snapshot()));
+        assert_eq!(state.viewer_login.as_deref(), Some("octocat"));
+
+        // Make L1 dirty
+        let _ = update(&mut state, Action::MoveDown);
+        let _ = update(&mut state, Action::MoveDown);
+        let _ = update(&mut state, Action::ReverseOrder);
+        assert!(state.has_dirty_orders());
+
+        // Open Account modal -> dirty_warning = Some(1)
+        let _ = update(&mut state, Action::OpenAccountModal);
+        assert!(matches!(
+            state.modal,
+            ModalState::AccountAuth {
+                is_onboarding: false,
+                dirty_warning: Some(1),
+                ..
+            }
+        ));
+
+        // Enter token and confirm
+        for ch in "ghp_test123".chars() {
+            let _ = update(&mut state, Action::ModalChar(ch));
+        }
+        let effects = update(&mut state, Action::ModalConfirm);
+        assert_eq!(
+            effects,
+            vec![Effect::ValidateAndSwitchToken {
+                token: "ghp_test123".to_owned()
+            }]
+        );
+
+        // Simulate failure -> stays open with error
+        let _ = update(
+            &mut state,
+            Action::AccountAuthFailed("401 Unauthorized".to_owned()),
+        );
+        assert!(matches!(
+            state.modal,
+            ModalState::AccountAuth {
+                validating: false,
+                error: Some(_),
+                ..
+            }
+        ));
+
+        // Simulate success -> clears all previous state and triggers FetchAll
+        let sync_effects = update(
+            &mut state,
+            Action::AccountAuthSucceeded {
+                login: "hubot".to_owned(),
+            },
+        );
+        assert_eq!(sync_effects, vec![Effect::FetchAll]);
+        assert_eq!(state.viewer_login.as_deref(), Some("hubot"));
+        assert_eq!(state.lists.len(), 0);
+        assert_eq!(state.repos.len(), 0);
+        assert!(!state.has_dirty_orders());
         assert_eq!(state.modal, ModalState::None);
     }
 }
