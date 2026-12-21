@@ -2,17 +2,26 @@
 name = "gh-starry"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
 description = "A fast and lean TUI in Rust for organizing GitHub Star lists."
 
 [dependencies]
 anyhow = "1.0"
 crossterm = "0.28"
 ratatui = "0.29"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = [
+    "json",
+    "rustls-tls",
+] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 thiserror = "2.0"
-tokio = { version = "1.42", features = ["macros", "rt-multi-thread", "sync", "time"] }
+tokio = { version = "1.42", features = [
+    "macros",
+    "rt-multi-thread",
+    "sync",
+    "time",
+] }
 
 [lints.clippy]
 pedantic = { level = "warn", priority = -1 }
