@@ -23,16 +23,17 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState, visible: &[&Repos
     } else {
         String::new()
     };
+    let order_label = state.active_list_order_state().label();
     let active_title = match state.active_sidebar_entry() {
         SidebarEntry::AllStars => {
             format!(
-                " All Stars ({}){filter_suffix}{selected_suffix} ",
+                " All Stars ({}) · {order_label}{filter_suffix}{selected_suffix} ",
                 visible.len()
             )
         }
         SidebarEntry::Uncategorized => {
             format!(
-                " Uncategorized ({}){filter_suffix}{selected_suffix} ",
+                " Uncategorized ({}) · {order_label}{filter_suffix}{selected_suffix} ",
                 visible.len()
             )
         }
@@ -44,13 +45,13 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState, visible: &[&Repos
                     ""
                 };
                 format!(
-                    " [{}] ({}){dirty_suffix}{filter_suffix}{selected_suffix} ",
+                    " [{}] ({}) · {order_label}{dirty_suffix}{filter_suffix}{selected_suffix} ",
                     list.name,
                     visible.len()
                 )
             } else {
                 format!(
-                    " [List] ({}){filter_suffix}{selected_suffix} ",
+                    " [List] ({}) · {order_label}{filter_suffix}{selected_suffix} ",
                     visible.len()
                 )
             }

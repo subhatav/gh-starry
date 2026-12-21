@@ -2,7 +2,7 @@ use crate::app::action::Effect;
 use crate::app::state::{
     AppState, ListCheckbox, ListFormField, ListFormMode, ModalState, PushProgress, Toast, TriState,
 };
-use crate::domain::{SortMode, sort_repo_ids};
+use crate::domain::{ListOrderState, SortMode, sort_repo_ids};
 use crate::export::{
     ExportFormat, ExportRepo, ExportScope, ExportSection, export_json, export_markdown,
 };
@@ -232,7 +232,7 @@ pub(super) fn handle_modal_confirm(state: &mut AppState) -> Vec<Effect> {
         } => {
             let updates = compute_batch_membership_updates(state, &target_repo_ids, &entries);
             if updates.is_empty() {
-                state.toast = Some(Toast::info("No list membership changes."));
+                state.toast = Some(Toast::info("No list membership changes"));
                 return Vec::new();
             }
             let count = updates.len();
@@ -428,8 +428,13 @@ fn apply_sort_to_active_list(state: &mut AppState, mode: SortMode) {
     let current = state.effective_list_order(&list).to_vec();
     let sorted = sort_repo_ids(&current, &state.repos, mode);
     set_staged_order(state, &list.id, &list.repo_ids, sorted);
+    let order_state = ListOrderState::Sorted {
+        mode,
+        reversed: false,
+    };
+    state.list_orders.insert(list.id.clone(), order_state);
     state.selected_repo = 0;
-    state.toast = Some(Toast::info(format!("Sorted by {}", mode.label())));
+    state.toast = Some(Toast::info(order_state.status_message()));
 }
 
 /// Computes minimal `(repo_id, final_list_ids)` updates for all target repositories,

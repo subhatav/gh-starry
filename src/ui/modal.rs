@@ -615,7 +615,7 @@ fn render_help_modal(frame: &mut Frame, scroll: u16) {
         )),
         Line::from("  s / v           Sort Picker / Reverse list order (staged)"),
         Line::from(theme::reorder_help_hint()),
-        Line::from("  u / p           Undo staged order / Push order to GitHub.com"),
+        Line::from("  z / p           Reset staged order / Push order to GitHub.com"),
         Line::from(""),
         Line::from(Span::styled("Account & Utilities", theme::modal_border())),
         Line::from("  a               Switch GitHub Account / Token (in-memory)"),

@@ -23,7 +23,7 @@ impl SortMode {
         Self::StarredAt,
     ];
 
-    /// Human-readable label for the Sort Picker modal.
+    /// Human-readable label for the Sort Picker modal (forward direction).
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
@@ -32,6 +32,81 @@ impl SortMode {
             Self::Name => "Name (A -> Z)",
             Self::Language => "Language (A -> Z)",
             Self::StarredAt => "Starred Date (newest first)",
+        }
+    }
+
+    /// Human-readable label when this sort mode is reversed.
+    #[must_use]
+    pub const fn reversed_label(self) -> &'static str {
+        match self {
+            Self::Stars => "Stars (ascending)",
+            Self::Updated => "Updated (oldest first)",
+            Self::Name => "Name (Z -> A)",
+            Self::Language => "Language (Z -> A)",
+            Self::StarredAt => "Starred Date (oldest first)",
+        }
+    }
+}
+
+/// Active ordering semantics for a repository list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ListOrderState {
+    #[default]
+    GitHubOrder,
+    GitHubOrderReversed,
+    Sorted {
+        mode: SortMode,
+        reversed: bool,
+    },
+    Custom {
+        reversed: bool,
+    },
+}
+
+impl ListOrderState {
+    /// Human-readable label for the persistent Repos pane title bar.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::GitHubOrder => "GitHub Order",
+            Self::GitHubOrderReversed => "GitHub Order (reversed)",
+            Self::Sorted {
+                mode,
+                reversed: false,
+            } => mode.label(),
+            Self::Sorted {
+                mode,
+                reversed: true,
+            } => mode.reversed_label(),
+            Self::Custom { reversed: false } => "Custom",
+            Self::Custom { reversed: true } => "Custom (reversed)",
+        }
+    }
+
+    /// Returns the order state produced by toggling Reverse.
+    #[must_use]
+    pub const fn toggle_reverse(self) -> Self {
+        match self {
+            Self::GitHubOrder => Self::GitHubOrderReversed,
+            Self::GitHubOrderReversed => Self::GitHubOrder,
+            Self::Sorted { mode, reversed } => Self::Sorted {
+                mode,
+                reversed: !reversed,
+            },
+            Self::Custom { reversed } => Self::Custom {
+                reversed: !reversed,
+            },
+        }
+    }
+
+    /// Formats the explicit status message describing this order state.
+    #[must_use]
+    pub fn status_message(self) -> String {
+        match self {
+            Self::Sorted { .. } => format!("Sorted by {}", self.label()),
+            Self::GitHubOrder | Self::GitHubOrderReversed | Self::Custom { .. } => {
+                format!("Order: {}", self.label())
+            }
         }
     }
 }
@@ -231,6 +306,51 @@ mod tests {
         assert_eq!(items, vec!["B", "A", "C"]);
         assert_eq!(swap_adjacent(&mut items, 2, false), Some(1));
         assert_eq!(items, vec!["B", "C", "A"]);
+    }
+
+    #[test]
+    fn sort_mode_reversed_labels_and_list_order_state_transitions() {
+        assert_eq!(SortMode::Stars.reversed_label(), "Stars (ascending)");
+        assert_eq!(SortMode::Updated.reversed_label(), "Updated (oldest first)");
+        assert_eq!(SortMode::Name.reversed_label(), "Name (Z -> A)");
+        assert_eq!(SortMode::Language.reversed_label(), "Language (Z -> A)");
+        assert_eq!(
+            SortMode::StarredAt.reversed_label(),
+            "Starred Date (oldest first)"
+        );
+
+        let default_order = ListOrderState::default();
+        assert_eq!(default_order.label(), "GitHub Order");
+        assert_eq!(default_order.status_message(), "Order: GitHub Order");
+
+        let rev_default = default_order.toggle_reverse();
+        assert_eq!(rev_default, ListOrderState::GitHubOrderReversed);
+        assert_eq!(rev_default.label(), "GitHub Order (reversed)");
+        assert_eq!(
+            rev_default.status_message(),
+            "Order: GitHub Order (reversed)"
+        );
+        assert_eq!(rev_default.toggle_reverse(), ListOrderState::GitHubOrder);
+
+        let sorted = ListOrderState::Sorted {
+            mode: SortMode::Name,
+            reversed: false,
+        };
+        assert_eq!(sorted.label(), "Name (A -> Z)");
+        assert_eq!(sorted.status_message(), "Sorted by Name (A -> Z)");
+
+        let rev_sorted = sorted.toggle_reverse();
+        assert_eq!(rev_sorted.label(), "Name (Z -> A)");
+        assert_eq!(rev_sorted.status_message(), "Sorted by Name (Z -> A)");
+        assert_eq!(rev_sorted.toggle_reverse(), sorted);
+
+        let custom = ListOrderState::Custom { reversed: false };
+        assert_eq!(custom.label(), "Custom");
+        assert_eq!(custom.toggle_reverse().label(), "Custom (reversed)");
+        assert_eq!(
+            custom.toggle_reverse().status_message(),
+            "Order: Custom (reversed)"
+        );
     }
 
     #[test]
