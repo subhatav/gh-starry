@@ -13,8 +13,10 @@ pub enum Action {
     ToggleFocus,
     ResizeSidebarShrink,
     ResizeSidebarGrow,
-    ResizeModalGrow,
-    ResizeModalShrink,
+    ResizeModalWiden,
+    ResizeModalNarrow,
+    ResizeModalGrowHeight,
+    ResizeModalShrinkHeight,
     ResizeModalReset,
     ViewportResized {
         terminal_width: u16,
@@ -22,6 +24,7 @@ pub enum Action {
         lists_page_size: usize,
         repos_page_size: usize,
     },
+    OpenListDetail,
     OpenRepoDetail,
     Tick,
     Refresh,
@@ -94,6 +97,8 @@ pub enum Effect {
     FetchAll,
     CreateList {
         name: String,
+        description: Option<String>,
+        is_private: bool,
     },
     UpdateList {
         list_id: String,

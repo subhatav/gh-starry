@@ -268,7 +268,9 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
                     let max_idx = SortMode::ALL.len().saturating_sub(1);
                     *selected = (*selected + 1).min(max_idx);
                 }
-                ModalState::RepoDetail { scroll } | ModalState::Help { scroll } => {
+                ModalState::RepoDetail { scroll, .. }
+                | ModalState::ListDetail { scroll }
+                | ModalState::Help { scroll } => {
                     *scroll = scroll.saturating_add(1);
                 }
                 _ => {}
@@ -280,7 +282,9 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
                 ModalState::ManageLists { selected, .. } | ModalState::SortPicker { selected } => {
                     *selected = selected.saturating_sub(1);
                 }
-                ModalState::RepoDetail { scroll } | ModalState::Help { scroll } => {
+                ModalState::RepoDetail { scroll, .. }
+                | ModalState::ListDetail { scroll }
+                | ModalState::Help { scroll } => {
                     *scroll = scroll.saturating_sub(1);
                 }
                 _ => {}
@@ -296,7 +300,9 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
                     let max_idx = entries.len().saturating_sub(1);
                     *selected = selected.saturating_add(usize::from(PAGE_STEP)).min(max_idx);
                 }
-                ModalState::RepoDetail { scroll } | ModalState::Help { scroll } => {
+                ModalState::RepoDetail { scroll, .. }
+                | ModalState::ListDetail { scroll }
+                | ModalState::Help { scroll } => {
                     *scroll = scroll.saturating_add(PAGE_STEP);
                 }
                 _ => {}
@@ -309,7 +315,9 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
                 ModalState::ManageLists { selected, .. } => {
                     *selected = selected.saturating_sub(usize::from(PAGE_STEP));
                 }
-                ModalState::RepoDetail { scroll } | ModalState::Help { scroll } => {
+                ModalState::RepoDetail { scroll, .. }
+                | ModalState::ListDetail { scroll }
+                | ModalState::Help { scroll } => {
                     *scroll = scroll.saturating_sub(PAGE_STEP);
                 }
                 _ => {}
@@ -317,13 +325,13 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
             Vec::new()
         }
         Action::ModalNextField => {
-            if let ModalState::EditList { focused_field, .. } = &mut state.modal {
+            if let ModalState::ListForm { focused_field, .. } = &mut state.modal {
                 *focused_field = focused_field.next();
             }
             Vec::new()
         }
         Action::ModalPrevField => {
-            if let ModalState::EditList { focused_field, .. } = &mut state.modal {
+            if let ModalState::ListForm { focused_field, .. } = &mut state.modal {
                 *focused_field = focused_field.prev();
             }
             Vec::new()
@@ -337,9 +345,9 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
                         entry.state = entry.state.toggled();
                     }
                 }
-                ModalState::EditList {
+                ModalState::ListForm {
                     is_private,
-                    focused_field: crate::app::EditListField::Privacy,
+                    focused_field: crate::app::ListFormField::Privacy,
                     ..
                 } => {
                     *is_private = !*is_private;
@@ -362,27 +370,55 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
             Vec::new()
         }
         Action::ModalConfirm => handle_modal_confirm(state),
-        Action::ResizeModalGrow => {
-            if matches!(state.modal, ModalState::RepoDetail { .. }) {
-                state.detail_modal_size_pct = state
-                    .detail_modal_size_pct
-                    .saturating_add(crate::app::state::DETAIL_MODAL_STEP_PCT)
-                    .min(crate::app::state::MAX_DETAIL_MODAL_PCT);
+        Action::ResizeModalWiden => {
+            if let ModalState::RepoDetail { width_pct, .. } = &mut state.modal {
+                *width_pct = width_pct
+                    .saturating_add(crate::app::state::REPO_DETAIL_RESIZE_STEP_PCT)
+                    .min(crate::app::state::MAX_REPO_DETAIL_WIDTH_PCT);
             }
             Vec::new()
         }
-        Action::ResizeModalShrink => {
-            if matches!(state.modal, ModalState::RepoDetail { .. }) {
-                state.detail_modal_size_pct = state
-                    .detail_modal_size_pct
-                    .saturating_sub(crate::app::state::DETAIL_MODAL_STEP_PCT)
-                    .max(crate::app::state::MIN_DETAIL_MODAL_PCT);
+        Action::ResizeModalNarrow => {
+            if let ModalState::RepoDetail { width_pct, .. } = &mut state.modal {
+                *width_pct = width_pct
+                    .saturating_sub(crate::app::state::REPO_DETAIL_RESIZE_STEP_PCT)
+                    .max(crate::app::state::MIN_REPO_DETAIL_WIDTH_PCT);
+            }
+            Vec::new()
+        }
+        Action::ResizeModalGrowHeight => {
+            if let ModalState::RepoDetail { height_pct, .. } = &mut state.modal {
+                let current =
+                    height_pct.unwrap_or(crate::app::state::DEFAULT_REPO_DETAIL_HEIGHT_PCT);
+                *height_pct = Some(
+                    current
+                        .saturating_add(crate::app::state::REPO_DETAIL_RESIZE_STEP_PCT)
+                        .min(crate::app::state::MAX_REPO_DETAIL_HEIGHT_PCT),
+                );
+            }
+            Vec::new()
+        }
+        Action::ResizeModalShrinkHeight => {
+            if let ModalState::RepoDetail { height_pct, .. } = &mut state.modal {
+                let current =
+                    height_pct.unwrap_or(crate::app::state::DEFAULT_REPO_DETAIL_HEIGHT_PCT);
+                *height_pct = Some(
+                    current
+                        .saturating_sub(crate::app::state::REPO_DETAIL_RESIZE_STEP_PCT)
+                        .max(crate::app::state::MIN_REPO_DETAIL_HEIGHT_PCT),
+                );
             }
             Vec::new()
         }
         Action::ResizeModalReset => {
-            if matches!(state.modal, ModalState::RepoDetail { .. }) {
-                state.detail_modal_size_pct = crate::app::state::DEFAULT_DETAIL_MODAL_PCT;
+            if let ModalState::RepoDetail {
+                width_pct,
+                height_pct,
+                ..
+            } = &mut state.modal
+            {
+                *width_pct = crate::app::state::DEFAULT_REPO_DETAIL_WIDTH_PCT;
+                *height_pct = None;
             }
             Vec::new()
         }
@@ -511,9 +547,19 @@ fn handle_normal_action(state: &mut AppState, action: &Action) -> Vec<Effect> {
                 .clamp(min_pct, max_pct);
             Vec::new()
         }
+        Action::OpenListDetail => {
+            if !state.sidebar_entries().is_empty() {
+                state.modal = ModalState::ListDetail { scroll: 0 };
+            }
+            Vec::new()
+        }
         Action::OpenRepoDetail => {
             if state.selected_repository().is_some() {
-                state.modal = ModalState::RepoDetail { scroll: 0 };
+                state.modal = ModalState::RepoDetail {
+                    scroll: 0,
+                    width_pct: crate::app::state::DEFAULT_REPO_DETAIL_WIDTH_PCT,
+                    height_pct: None,
+                };
             }
             Vec::new()
         }
@@ -543,8 +589,12 @@ fn handle_normal_action(state: &mut AppState, action: &Action) -> Vec<Effect> {
                 state.toast = Some(Toast::info("Mutation already in flight..."));
                 return Vec::new();
             }
-            state.modal = ModalState::CreateList {
+            state.modal = ModalState::ListForm {
+                mode: crate::app::ListFormMode::Create,
                 name: String::new(),
+                description: String::new(),
+                is_private: false,
+                focused_field: crate::app::ListFormField::Name,
                 validation_error: None,
             };
             Vec::new()
@@ -563,15 +613,17 @@ fn handle_normal_action(state: &mut AppState, action: &Action) -> Vec<Effect> {
                 SidebarEntry::List(idx) => {
                     if let Some(list) = state.lists.get(idx) {
                         let desc = list.description.clone().unwrap_or_default();
-                        state.modal = ModalState::EditList {
-                            list_id: list.id.clone(),
-                            original_name: list.name.clone(),
-                            original_description: desc.clone(),
-                            original_is_private: list.is_private,
+                        state.modal = ModalState::ListForm {
+                            mode: crate::app::ListFormMode::Edit {
+                                list_id: list.id.clone(),
+                                original_name: list.name.clone(),
+                                original_description: desc.clone(),
+                                original_is_private: list.is_private,
+                            },
                             name: list.name.clone(),
                             description: desc,
                             is_private: list.is_private,
-                            focused_field: crate::app::EditListField::Name,
+                            focused_field: crate::app::ListFormField::Name,
                             validation_error: None,
                         };
                     }
@@ -941,7 +993,8 @@ mod tests {
         assert_eq!(update(&mut state, Action::ModalConfirm), Vec::new());
         assert!(matches!(
             state.modal,
-            ModalState::CreateList {
+            ModalState::ListForm {
+                mode: crate::app::ListFormMode::Create,
                 validation_error: Some(_),
                 ..
             }
@@ -950,11 +1003,19 @@ mod tests {
         for ch in "CLI".chars() {
             let _ = update(&mut state, Action::ModalChar(ch));
         }
+        let _ = update(&mut state, Action::ModalNextField);
+        for ch in "Command line tools".chars() {
+            let _ = update(&mut state, Action::ModalChar(ch));
+        }
+        let _ = update(&mut state, Action::ModalNextField);
+        let _ = update(&mut state, Action::ModalToggle);
         let effects = update(&mut state, Action::ModalConfirm);
         assert_eq!(
             effects,
             vec![Effect::CreateList {
-                name: "CLI".to_owned()
+                name: "CLI".to_owned(),
+                description: Some("Command line tools".to_owned()),
+                is_private: true,
             }]
         );
         assert!(state.mutation_in_flight);
@@ -1295,48 +1356,95 @@ mod tests {
     }
 
     #[test]
-    fn repo_detail_modal_proportional_resize_clamps_and_persists_in_session() {
+    fn repo_detail_modal_independent_resize_clamps_and_resets() {
         let mut state = AppState::new();
         let _ = update(&mut state, Action::SyncSucceeded(sample_snapshot()));
         let _ = update(&mut state, Action::OpenRepoDetail);
 
         assert_eq!(
-            state.detail_modal_size_pct,
-            crate::app::state::DEFAULT_DETAIL_MODAL_PCT
+            state.modal,
+            ModalState::RepoDetail {
+                scroll: 0,
+                width_pct: crate::app::state::DEFAULT_REPO_DETAIL_WIDTH_PCT,
+                height_pct: None,
+            }
         );
-        let _ = update(&mut state, Action::ResizeModalGrow);
-        assert_eq!(state.detail_modal_size_pct, 75);
 
-        for _ in 0..10 {
-            let _ = update(&mut state, Action::ResizeModalGrow);
+        let _ = update(&mut state, Action::ResizeModalWiden);
+        assert_eq!(
+            state.modal,
+            ModalState::RepoDetail {
+                scroll: 0,
+                width_pct: 63,
+                height_pct: None,
+            }
+        );
+
+        for _ in 0..20 {
+            let _ = update(&mut state, Action::ResizeModalWiden);
+            let _ = update(&mut state, Action::ResizeModalGrowHeight);
         }
         assert_eq!(
-            state.detail_modal_size_pct,
-            crate::app::state::MAX_DETAIL_MODAL_PCT
+            state.modal,
+            ModalState::RepoDetail {
+                scroll: 0,
+                width_pct: crate::app::state::MAX_REPO_DETAIL_WIDTH_PCT,
+                height_pct: Some(crate::app::state::MAX_REPO_DETAIL_HEIGHT_PCT),
+            }
         );
 
-        // Close and reopen: session size persists
+        // Reset restores compact default (58% width, content-fit height)
+        let _ = update(&mut state, Action::ResizeModalReset);
+        assert_eq!(
+            state.modal,
+            ModalState::RepoDetail {
+                scroll: 0,
+                width_pct: crate::app::state::DEFAULT_REPO_DETAIL_WIDTH_PCT,
+                height_pct: None,
+            }
+        );
+
+        for _ in 0..20 {
+            let _ = update(&mut state, Action::ResizeModalNarrow);
+            let _ = update(&mut state, Action::ResizeModalShrinkHeight);
+        }
+        assert_eq!(
+            state.modal,
+            ModalState::RepoDetail {
+                scroll: 0,
+                width_pct: crate::app::state::MIN_REPO_DETAIL_WIDTH_PCT,
+                height_pct: Some(crate::app::state::MIN_REPO_DETAIL_HEIGHT_PCT),
+            }
+        );
+
+        // Close and reopen resets to compact default
         let _ = update(&mut state, Action::ModalCancel);
         let _ = update(&mut state, Action::OpenRepoDetail);
         assert_eq!(
-            state.detail_modal_size_pct,
-            crate::app::state::MAX_DETAIL_MODAL_PCT
+            state.modal,
+            ModalState::RepoDetail {
+                scroll: 0,
+                width_pct: crate::app::state::DEFAULT_REPO_DETAIL_WIDTH_PCT,
+                height_pct: None,
+            }
         );
+    }
 
-        // Reset restores default
-        let _ = update(&mut state, Action::ResizeModalReset);
-        assert_eq!(
-            state.detail_modal_size_pct,
-            crate::app::state::DEFAULT_DETAIL_MODAL_PCT
-        );
+    #[test]
+    fn list_detail_modal_opens_scrolls_and_closes() {
+        let mut state = AppState::new();
+        let _ = update(&mut state, Action::SyncSucceeded(sample_snapshot()));
+        let _ = update(&mut state, Action::OpenListDetail);
+        assert_eq!(state.modal, ModalState::ListDetail { scroll: 0 });
 
-        for _ in 0..10 {
-            let _ = update(&mut state, Action::ResizeModalShrink);
-        }
-        assert_eq!(
-            state.detail_modal_size_pct,
-            crate::app::state::MIN_DETAIL_MODAL_PCT
-        );
+        let _ = update(&mut state, Action::ModalMoveDown);
+        assert_eq!(state.modal, ModalState::ListDetail { scroll: 1 });
+
+        let _ = update(&mut state, Action::ModalMoveUp);
+        assert_eq!(state.modal, ModalState::ListDetail { scroll: 0 });
+
+        let _ = update(&mut state, Action::ModalCancel);
+        assert_eq!(state.modal, ModalState::None);
     }
 
     #[test]
@@ -1348,17 +1456,45 @@ mod tests {
 
         let _ = update(&mut state, Action::SyncSucceeded(sample_snapshot()));
         let _ = update(&mut state, Action::OpenRepoDetail);
-        assert_eq!(state.modal, ModalState::RepoDetail { scroll: 0 });
+        assert_eq!(
+            state.modal,
+            ModalState::RepoDetail {
+                scroll: 0,
+                width_pct: crate::app::state::DEFAULT_REPO_DETAIL_WIDTH_PCT,
+                height_pct: None,
+            }
+        );
 
         let _ = update(&mut state, Action::ModalMoveUp);
-        assert_eq!(state.modal, ModalState::RepoDetail { scroll: 0 });
+        assert_eq!(
+            state.modal,
+            ModalState::RepoDetail {
+                scroll: 0,
+                width_pct: crate::app::state::DEFAULT_REPO_DETAIL_WIDTH_PCT,
+                height_pct: None,
+            }
+        );
 
         let _ = update(&mut state, Action::ModalMoveDown);
         let _ = update(&mut state, Action::ModalMoveDown);
-        assert_eq!(state.modal, ModalState::RepoDetail { scroll: 2 });
+        assert_eq!(
+            state.modal,
+            ModalState::RepoDetail {
+                scroll: 2,
+                width_pct: crate::app::state::DEFAULT_REPO_DETAIL_WIDTH_PCT,
+                height_pct: None,
+            }
+        );
 
         let _ = update(&mut state, Action::ModalMoveUp);
-        assert_eq!(state.modal, ModalState::RepoDetail { scroll: 1 });
+        assert_eq!(
+            state.modal,
+            ModalState::RepoDetail {
+                scroll: 1,
+                width_pct: crate::app::state::DEFAULT_REPO_DETAIL_WIDTH_PCT,
+                height_pct: None,
+            }
+        );
 
         let _ = update(&mut state, Action::ModalCancel);
         assert_eq!(state.modal, ModalState::None);
@@ -1511,11 +1647,12 @@ mod tests {
         let _ = update(&mut state, Action::OpenEditListModal);
         assert!(matches!(
             &state.modal,
-            ModalState::EditList {
+            ModalState::ListForm {
+                mode: crate::app::ListFormMode::Edit { .. },
                 name,
                 description,
                 is_private: false,
-                focused_field: crate::app::EditListField::Name,
+                focused_field: crate::app::ListFormField::Name,
                 ..
             } if name == "Rust" && description == "Old desc"
         ));
@@ -1528,7 +1665,7 @@ mod tests {
         assert_eq!(effects, Vec::new());
         assert!(matches!(
             &state.modal,
-            ModalState::EditList {
+            ModalState::ListForm {
                 validation_error: Some(_),
                 ..
             }

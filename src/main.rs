@@ -72,17 +72,17 @@ fn map_key_to_action(key: KeyEvent, state: &AppState) -> Option<Action> {
 #[allow(clippy::too_many_lines)]
 fn map_modal_key(key: KeyEvent, normalized_code: KeyCode, modal: &ModalState) -> Option<Action> {
     match modal {
-        ModalState::CreateList { .. } | ModalState::AccountAuth { .. } => match key.code {
+        ModalState::AccountAuth { .. } => match key.code {
             KeyCode::Enter => Some(Action::ModalConfirm),
             KeyCode::Esc => Some(Action::ModalCancel),
             KeyCode::Backspace => Some(Action::ModalBackspace),
             KeyCode::Char(ch) => Some(Action::ModalChar(ch)),
             _ => None,
         },
-        ModalState::EditList { focused_field, .. } => match key.code {
+        ModalState::ListForm { focused_field, .. } => match key.code {
             KeyCode::Tab | KeyCode::Down => Some(Action::ModalNextField),
             KeyCode::BackTab | KeyCode::Up => Some(Action::ModalPrevField),
-            KeyCode::Char(' ') if *focused_field == gh_starry::app::EditListField::Privacy => {
+            KeyCode::Char(' ') if *focused_field == gh_starry::app::ListFormField::Privacy => {
                 Some(Action::ModalToggle)
             }
             KeyCode::Enter => Some(Action::ModalConfirm),
@@ -106,6 +106,25 @@ fn map_modal_key(key: KeyEvent, normalized_code: KeyCode, modal: &ModalState) ->
             _ => None,
         },
         ModalState::PushInProgress(_) | ModalState::None => None,
+        ModalState::ListDetail { .. } => {
+            if key.modifiers.contains(KeyModifiers::CONTROL) {
+                return match normalized_code {
+                    KeyCode::Char('d') => Some(Action::ModalPageDown),
+                    KeyCode::Char('u') => Some(Action::ModalPageUp),
+                    _ => None,
+                };
+            }
+            match normalized_code {
+                KeyCode::Char('j') | KeyCode::Down => Some(Action::ModalMoveDown),
+                KeyCode::Char('k') | KeyCode::Up => Some(Action::ModalMoveUp),
+                KeyCode::PageDown => Some(Action::ModalPageDown),
+                KeyCode::PageUp => Some(Action::ModalPageUp),
+                KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q' | 'i') => {
+                    Some(Action::ModalCancel)
+                }
+                _ => None,
+            }
+        }
         ModalState::RepoDetail { .. } => {
             if key.modifiers.contains(KeyModifiers::CONTROL) {
                 return match normalized_code {
@@ -119,8 +138,10 @@ fn map_modal_key(key: KeyEvent, normalized_code: KeyCode, modal: &ModalState) ->
                 KeyCode::Char('k') | KeyCode::Up => Some(Action::ModalMoveUp),
                 KeyCode::PageDown => Some(Action::ModalPageDown),
                 KeyCode::PageUp => Some(Action::ModalPageUp),
-                KeyCode::Char('+' | '=') => Some(Action::ResizeModalGrow),
-                KeyCode::Char('-') => Some(Action::ResizeModalShrink),
+                KeyCode::Char(']') => Some(Action::ResizeModalWiden),
+                KeyCode::Char('[') => Some(Action::ResizeModalNarrow),
+                KeyCode::Char('+' | '=') => Some(Action::ResizeModalGrowHeight),
+                KeyCode::Char('-') => Some(Action::ResizeModalShrinkHeight),
                 KeyCode::Char('0') => Some(Action::ResizeModalReset),
                 KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q' | 'i') => {
                     Some(Action::ModalCancel)
@@ -211,9 +232,12 @@ fn map_normal_key(key: KeyEvent, normalized_code: KeyCode, state: &AppState) -> 
         KeyCode::Tab => Some(Action::ToggleFocus),
         KeyCode::Char('[') => Some(Action::ResizeSidebarShrink),
         KeyCode::Char(']') => Some(Action::ResizeSidebarGrow),
-        KeyCode::Char('i') => Some(Action::OpenRepoDetail),
-        KeyCode::Enter if state.focus == PaneFocus::Repos => Some(Action::OpenRepoDetail),
-        KeyCode::Enter if state.focus == PaneFocus::Lists => Some(Action::FocusRepos),
+        KeyCode::Char('i') | KeyCode::Enter if state.focus == PaneFocus::Lists => {
+            Some(Action::OpenListDetail)
+        }
+        KeyCode::Char('i') | KeyCode::Enter if state.focus == PaneFocus::Repos => {
+            Some(Action::OpenRepoDetail)
+        }
         KeyCode::Char(' ') => Some(Action::ToggleMultiSelect),
         KeyCode::Esc => {
             if state.filter_query.is_empty() {
@@ -310,6 +334,7 @@ fn dispatch_effects(
     }
 }
 
+#[allow(clippy::too_many_lines)]
 fn dispatch_github_effect(
     effect: Effect,
     client_clone: GitHubClient,
@@ -332,9 +357,16 @@ fn dispatch_github_effect(
                 let _ = tx_clone.send(RuntimeMsg::Action(action));
             });
         }
-        Effect::CreateList { name } => {
+        Effect::CreateList {
+            name,
+            description,
+            is_private,
+        } => {
             tokio::spawn(async move {
-                let action = match client_clone.create_user_list(&name).await {
+                let action = match client_clone
+                    .create_user_list(&name, description.as_deref(), is_private)
+                    .await
+                {
                     Ok(list) => Action::ListCreated(list),
                     Err(err) => Action::MutationFailed(err.to_string()),
                 };
@@ -577,7 +609,7 @@ mod tests {
             ('m', 'M', Action::OpenManageListsModal),
             ('e', 'E', Action::OpenExportModal),
             ('o', 'O', Action::OpenSelectedInBrowser),
-            ('i', 'I', Action::OpenRepoDetail),
+            ('i', 'I', Action::OpenListDetail),
             ('q', 'Q', Action::Quit),
         ];
 
@@ -609,8 +641,12 @@ mod tests {
         );
 
         state.filter_editing = false;
-        state.modal = ModalState::CreateList {
+        state.modal = ModalState::ListForm {
+            mode: gh_starry::app::ListFormMode::Create,
             name: String::new(),
+            description: String::new(),
+            is_private: false,
+            focused_field: gh_starry::app::ListFormField::Name,
             validation_error: None,
         };
         assert_eq!(

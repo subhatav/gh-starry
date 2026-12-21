@@ -15,14 +15,20 @@ pub const MAX_SIDEBAR_PCT: u16 = 45;
 /// Interactive `[` / `]` resize step in percentage points.
 pub const SIDEBAR_RESIZE_STEP: u16 = 2;
 
-/// Default Repo Detail modal proportional size percentage.
-pub const DEFAULT_DETAIL_MODAL_PCT: u16 = 70;
-/// Minimum Repo Detail modal proportional size percentage.
-pub const MIN_DETAIL_MODAL_PCT: u16 = 50;
-/// Maximum Repo Detail modal proportional size percentage.
-pub const MAX_DETAIL_MODAL_PCT: u16 = 95;
-/// Interactive `+` / `-` Repo Detail modal resize step in percentage points.
-pub const DETAIL_MODAL_STEP_PCT: u16 = 5;
+/// Default Repo Detail modal width percentage.
+pub const DEFAULT_REPO_DETAIL_WIDTH_PCT: u16 = 58;
+/// Minimum Repo Detail modal width percentage.
+pub const MIN_REPO_DETAIL_WIDTH_PCT: u16 = 35;
+/// Maximum Repo Detail modal width percentage.
+pub const MAX_REPO_DETAIL_WIDTH_PCT: u16 = 95;
+/// Minimum Repo Detail modal height percentage.
+pub const MIN_REPO_DETAIL_HEIGHT_PCT: u16 = 25;
+/// Maximum Repo Detail modal height percentage.
+pub const MAX_REPO_DETAIL_HEIGHT_PCT: u16 = 95;
+/// Default starting height percentage when user first resizes from content-fit mode.
+pub const DEFAULT_REPO_DETAIL_HEIGHT_PCT: u16 = 55;
+/// Interactive Repo Detail modal resize step in percentage points.
+pub const REPO_DETAIL_RESIZE_STEP_PCT: u16 = 5;
 
 /// Active pane focus in the 2-pane TUI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -128,17 +134,29 @@ pub struct PushProgress {
     pub current_repo: String,
 }
 
-/// Active focused field inside `ModalState::EditList`.
+/// Mode for the unified Star List Create/Edit form modal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ListFormMode {
+    Create,
+    Edit {
+        list_id: String,
+        original_name: String,
+        original_description: String,
+        original_is_private: bool,
+    },
+}
+
+/// Active focused field inside `ModalState::ListForm`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum EditListField {
+pub enum ListFormField {
     #[default]
     Name,
     Description,
     Privacy,
 }
 
-impl EditListField {
-    /// Advances focus to the next field in the Edit List modal.
+impl ListFormField {
+    /// Advances focus to the next field in the Star List form modal.
     #[must_use]
     pub const fn next(self) -> Self {
         match self {
@@ -148,7 +166,7 @@ impl EditListField {
         }
     }
 
-    /// Moves focus to the previous field in the Edit List modal.
+    /// Moves focus to the previous field in the Star List form modal.
     #[must_use]
     pub const fn prev(self) -> Self {
         match self {
@@ -164,20 +182,16 @@ impl EditListField {
 pub enum ModalState {
     #[default]
     None,
-    CreateList {
-        name: String,
-        validation_error: Option<String>,
-    },
-    EditList {
-        list_id: String,
-        original_name: String,
-        original_description: String,
-        original_is_private: bool,
+    ListForm {
+        mode: ListFormMode,
         name: String,
         description: String,
         is_private: bool,
-        focused_field: EditListField,
+        focused_field: ListFormField,
         validation_error: Option<String>,
+    },
+    ListDetail {
+        scroll: u16,
     },
     ConfirmDeleteList {
         list_id: String,
@@ -217,6 +231,8 @@ pub enum ModalState {
     },
     RepoDetail {
         scroll: u16,
+        width_pct: u16,
+        height_pct: Option<u16>,
     },
     Help {
         scroll: u16,
@@ -241,7 +257,6 @@ pub struct AppState {
     pub terminal_width: u16,
     pub terminal_height: u16,
     pub sidebar_width_pct: u16,
-    pub detail_modal_size_pct: u16,
     pub sync_status: SyncStatus,
     pub sync_progress: Option<SyncProgress>,
     pub spinner_frame: usize,
@@ -271,7 +286,6 @@ impl Default for AppState {
             terminal_width: 120,
             terminal_height: 40,
             sidebar_width_pct: DEFAULT_SIDEBAR_PCT,
-            detail_modal_size_pct: DEFAULT_DETAIL_MODAL_PCT,
             sync_status: SyncStatus::default(),
             sync_progress: None,
             spinner_frame: 0,

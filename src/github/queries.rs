@@ -125,8 +125,8 @@ mutation UpdateUserListsForItem($itemId: ID!, $listIds: [ID!]!) {
 ";
 
 pub const CREATE_USER_LIST_MUTATION: &str = r"
-mutation CreateUserList($name: String!) {
-  createUserList(input: { name: $name, isPrivate: false }) {
+mutation CreateUserList($name: String!, $description: String, $isPrivate: Boolean!) {
+  createUserList(input: { name: $name, description: $description, isPrivate: $isPrivate }) {
     list {
       id
       name

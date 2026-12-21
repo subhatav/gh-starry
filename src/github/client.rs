@@ -409,9 +409,21 @@ impl GitHubClient {
     /// # Errors
     ///
     /// Returns [`GitHubError`] on network, HTTP, or GraphQL failures.
-    pub async fn create_user_list(&self, name: &str) -> Result<StarList, GitHubError> {
+    pub async fn create_user_list(
+        &self,
+        name: &str,
+        description: Option<&str>,
+        is_private: bool,
+    ) -> Result<StarList, GitHubError> {
         let data: CreateUserListData = self
-            .execute(CREATE_USER_LIST_MUTATION, json!({ "name": name }))
+            .execute(
+                CREATE_USER_LIST_MUTATION,
+                json!({
+                    "name": name,
+                    "description": description.unwrap_or(""),
+                    "isPrivate": is_private,
+                }),
+            )
             .await?;
         let node = data
             .create_user_list
