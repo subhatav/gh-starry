@@ -31,7 +31,7 @@ pub enum Action {
     ToggleMultiSelect,
     ClearMultiSelect,
     OpenCreateListModal,
-    OpenRenameListModal,
+    OpenEditListModal,
     OpenDeleteListModal,
     OpenManageListsModal,
     OpenSortPicker,
@@ -63,11 +63,13 @@ pub enum Action {
     ModalMoveUp,
     ModalPageDown,
     ModalPageUp,
+    ModalNextField,
+    ModalPrevField,
     ModalToggle,
     ModalConfirm,
     ModalCancel,
     ListCreated(StarList),
-    ListRenamed(StarList),
+    ListUpdated(StarList),
     ListDeleted(String),
     BatchMembershipsCompleted {
         updated: Vec<(String, Vec<String>)>,
@@ -93,9 +95,11 @@ pub enum Effect {
     CreateList {
         name: String,
     },
-    RenameList {
+    UpdateList {
         list_id: String,
         name: String,
+        description: Option<String>,
+        is_private: bool,
     },
     DeleteList {
         list_id: String,

@@ -1,16 +1,12 @@
 use crate::app::action::{Action, Effect};
+pub use crate::app::modal_update::{DEFAULT_PUSH_PACING_MS, compute_batch_membership_updates};
 use crate::app::modal_update::{
     handle_modal_backspace, handle_modal_char, handle_modal_confirm, open_manage_lists_modal,
+    set_staged_order,
 };
-use crate::app::state::{
-    AppState, ListCheckbox, ModalState, PaneFocus, SidebarEntry, SyncStatus, Toast, TriState,
-};
-use crate::domain::{SortMode, SyncProgress, plan_minimal_reorder, sort_repo_ids, swap_adjacent};
-use crate::export::{ExportFormat, ExportRepo, ExportScope, ExportSection, default_export_path};
-
-/// Conservative default pacing delay (ms) between sequential `updateUserListsForItem` calls,
-/// empirically validated above the `100ms` deterministic floor in Feature 001's spike.
-pub const DEFAULT_PUSH_PACING_MS: u64 = 250;
+use crate::app::state::{AppState, ModalState, PaneFocus, SidebarEntry, SyncStatus, Toast};
+use crate::domain::{SortMode, SyncProgress, plan_minimal_reorder, swap_adjacent};
+use crate::export::{ExportFormat, ExportScope, default_export_path};
 
 /// Pure Elm-style state transition: `(AppState, Action) -> (mutated AppState, Vec<Effect>)`.
 #[must_use]
@@ -68,14 +64,15 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
             state.toast = Some(Toast::success(format!("Created list \"{name}\"")));
             Vec::new()
         }
-        Action::ListRenamed(updated_list) => {
+        Action::ListUpdated(updated_list) => {
             let name = updated_list.name.clone();
             if let Some(existing) = state.lists.iter_mut().find(|l| l.id == updated_list.id) {
                 existing.name.clone_from(&updated_list.name);
                 existing.description = updated_list.description;
+                existing.is_private = updated_list.is_private;
             }
             state.mutation_in_flight = false;
-            state.toast = Some(Toast::success(format!("Renamed list to \"{name}\"")));
+            state.toast = Some(Toast::success(format!("Updated list \"{name}\"")));
             Vec::new()
         }
         Action::ListDeleted(deleted_id) => {
@@ -319,13 +316,35 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
             }
             Vec::new()
         }
+        Action::ModalNextField => {
+            if let ModalState::EditList { focused_field, .. } = &mut state.modal {
+                *focused_field = focused_field.next();
+            }
+            Vec::new()
+        }
+        Action::ModalPrevField => {
+            if let ModalState::EditList { focused_field, .. } = &mut state.modal {
+                *focused_field = focused_field.prev();
+            }
+            Vec::new()
+        }
         Action::ModalToggle => {
-            if let ModalState::ManageLists {
-                entries, selected, ..
-            } = &mut state.modal
-                && let Some(entry) = entries.get_mut(*selected)
-            {
-                entry.state = entry.state.toggled();
+            match &mut state.modal {
+                ModalState::ManageLists {
+                    entries, selected, ..
+                } => {
+                    if let Some(entry) = entries.get_mut(*selected) {
+                        entry.state = entry.state.toggled();
+                    }
+                }
+                ModalState::EditList {
+                    is_private,
+                    focused_field: crate::app::EditListField::Privacy,
+                    ..
+                } => {
+                    *is_private = !*is_private;
+                }
+                _ => {}
             }
             Vec::new()
         }
@@ -530,7 +549,7 @@ fn handle_normal_action(state: &mut AppState, action: &Action) -> Vec<Effect> {
             };
             Vec::new()
         }
-        Action::OpenRenameListModal => {
+        Action::OpenEditListModal => {
             if state.mutation_in_flight {
                 state.toast = Some(Toast::info("Mutation already in flight..."));
                 return Vec::new();
@@ -538,15 +557,21 @@ fn handle_normal_action(state: &mut AppState, action: &Action) -> Vec<Effect> {
             match state.active_sidebar_entry() {
                 SidebarEntry::AllStars | SidebarEntry::Uncategorized => {
                     state.toast = Some(Toast::info(
-                        "Virtual views (All Stars / Uncategorized) cannot be renamed.",
+                        "Virtual views (All Stars / Uncategorized) cannot be edited.",
                     ));
                 }
                 SidebarEntry::List(idx) => {
                     if let Some(list) = state.lists.get(idx) {
-                        state.modal = ModalState::RenameList {
+                        let desc = list.description.clone().unwrap_or_default();
+                        state.modal = ModalState::EditList {
                             list_id: list.id.clone(),
                             original_name: list.name.clone(),
+                            original_description: desc.clone(),
+                            original_is_private: list.is_private,
                             name: list.name.clone(),
+                            description: desc,
+                            is_private: list.is_private,
+                            focused_field: crate::app::EditListField::Name,
                             validation_error: None,
                         };
                     }
@@ -669,66 +694,6 @@ fn handle_normal_action(state: &mut AppState, action: &Action) -> Vec<Effect> {
     }
 }
 
-pub(super) fn build_export_sections(state: &AppState, scope: ExportScope) -> Vec<ExportSection> {
-    match scope {
-        ExportScope::CurrentView => {
-            let title = state.active_view_title();
-            let description = state.active_user_list().and_then(|l| l.description.clone());
-            let repos = state
-                .visible_repos()
-                .into_iter()
-                .map(ExportRepo::from)
-                .collect();
-            vec![ExportSection {
-                title,
-                description,
-                repos,
-            }]
-        }
-        ExportScope::AllLists => state
-            .lists
-            .iter()
-            .map(|list| {
-                let order = state.effective_list_order(list);
-                let repos = order
-                    .iter()
-                    .filter_map(|id| state.repos.iter().find(|r| r.id == *id))
-                    .map(ExportRepo::from)
-                    .collect();
-                ExportSection {
-                    title: list.name.clone(),
-                    description: list.description.clone(),
-                    repos,
-                }
-            })
-            .collect(),
-    }
-}
-
-fn set_staged_order(
-    state: &mut AppState,
-    list_id: &str,
-    synced: &[String],
-    new_order: Vec<String>,
-) {
-    if new_order == synced {
-        state.staged_orders.remove(list_id);
-    } else {
-        state.staged_orders.insert(list_id.to_owned(), new_order);
-    }
-}
-
-pub(super) fn apply_sort_to_active_list(state: &mut AppState, mode: SortMode) {
-    let Some(list) = state.active_user_list().cloned() else {
-        return;
-    };
-    let current = state.effective_list_order(&list).to_vec();
-    let sorted = sort_repo_ids(&current, &state.repos, mode);
-    set_staged_order(state, &list.id, &list.repo_ids, sorted);
-    state.selected_repo = 0;
-    state.toast = Some(Toast::info(format!("Sorted by {}", mode.label())));
-}
-
 fn reverse_active_list_order(state: &mut AppState) {
     let Some(list) = state.active_user_list().cloned() else {
         state.toast = Some(Toast::info("Select a user Star List to reverse order."));
@@ -806,40 +771,6 @@ fn open_push_confirm_modal(state: &mut AppState) {
     };
 }
 
-/// Computes minimal `(repo_id, final_list_ids)` updates for all target repositories,
-/// strictly preserving `TriState::Indeterminate` lists per repository and skipping unchanged repos.
-#[must_use]
-pub fn compute_batch_membership_updates(
-    state: &AppState,
-    target_repo_ids: &[String],
-    entries: &[ListCheckbox],
-) -> Vec<(String, Vec<String>)> {
-    let mut updates = Vec::new();
-    for repo_id in target_repo_ids {
-        let Some(repo) = state.repos.iter().find(|r| r.id == *repo_id) else {
-            continue;
-        };
-        let mut final_ids = repo.list_ids.clone();
-        for entry in entries {
-            match entry.state {
-                TriState::Checked => {
-                    if !final_ids.iter().any(|id| id == &entry.list_id) {
-                        final_ids.push(entry.list_id.clone());
-                    }
-                }
-                TriState::Unchecked => {
-                    final_ids.retain(|id| id != &entry.list_id);
-                }
-                TriState::Indeterminate => {}
-            }
-        }
-        if final_ids != repo.list_ids {
-            updates.push((repo_id.clone(), final_ids));
-        }
-    }
-    updates
-}
-
 fn apply_membership_updates(state: &mut AppState, updated: &[(String, Vec<String>)]) {
     for (repo_id, new_list_ids) in updated {
         if let Some(repo) = state.repos.iter_mut().find(|r| r.id == *repo_id) {
@@ -860,6 +791,7 @@ fn apply_membership_updates(state: &mut AppState, updated: &[(String, Vec<String
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::TriState;
     use crate::app::state::ToastKind;
     use crate::domain::{RateLimit, Repository, StarList, SyncSnapshot};
 
@@ -869,12 +801,14 @@ mod tests {
                 id: "L1".to_owned(),
                 name: "Rust TUI".to_owned(),
                 description: Some("Terminal UIs".to_owned()),
+                is_private: false,
                 repo_ids: vec!["R1".to_owned(), "R2".to_owned()],
             },
             StarList {
                 id: "L2".to_owned(),
                 name: "Async".to_owned(),
                 description: None,
+                is_private: false,
                 repo_ids: vec!["R2".to_owned()],
             },
         ];
@@ -986,7 +920,7 @@ mod tests {
     fn virtual_views_block_rename_and_delete_with_toast() {
         let mut state = AppState::new();
         let _ = update(&mut state, Action::SyncSucceeded(sample_snapshot()));
-        let _ = update(&mut state, Action::OpenRenameListModal);
+        let _ = update(&mut state, Action::OpenEditListModal);
         assert_eq!(state.modal, ModalState::None);
         assert!(
             state
@@ -1031,6 +965,7 @@ mod tests {
                 id: "L3".to_owned(),
                 name: "CLI".to_owned(),
                 description: None,
+                is_private: false,
                 repo_ids: Vec::new(),
             }),
         );
@@ -1467,6 +1402,7 @@ mod tests {
                 id: format!("L{i}"),
                 name: format!("List {i}"),
                 description: None,
+                is_private: false,
                 repo_ids: Vec::new(),
             });
         }
@@ -1537,12 +1473,14 @@ mod tests {
             id: "L2".to_owned(),
             name: "Partial".to_owned(),
             description: None,
+            is_private: false,
             repo_ids: vec!["R1".to_owned()],
         });
         state.lists.push(crate::domain::StarList {
             id: "L3".to_owned(),
             name: "Empty".to_owned(),
             description: None,
+            is_private: false,
             repo_ids: Vec::new(),
         });
         state.selected_repo_ids.insert("R1".to_owned());
@@ -1558,5 +1496,79 @@ mod tests {
             }
             other => panic!("expected ManageLists modal, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn edit_list_modal_prepopulates_navigates_validates_and_updates_all_fields() {
+        let mut state = AppState::new();
+        let _ = update(&mut state, Action::SyncSucceeded(sample_snapshot()));
+        state.selected_sidebar = 2; // L1
+        state.lists[0].name = "Rust".to_owned();
+        state.lists[0].description = Some("Old desc".to_owned());
+        state.lists[0].is_private = false;
+
+        // Open EditList modal and verify pre-population
+        let _ = update(&mut state, Action::OpenEditListModal);
+        assert!(matches!(
+            &state.modal,
+            ModalState::EditList {
+                name,
+                description,
+                is_private: false,
+                focused_field: crate::app::EditListField::Name,
+                ..
+            } if name == "Rust" && description == "Old desc"
+        ));
+
+        // Clear Name -> validation prevents submission
+        for _ in 0..4 {
+            let _ = update(&mut state, Action::ModalBackspace);
+        }
+        let effects = update(&mut state, Action::ModalConfirm);
+        assert_eq!(effects, Vec::new());
+        assert!(matches!(
+            &state.modal,
+            ModalState::EditList {
+                validation_error: Some(_),
+                ..
+            }
+        ));
+
+        // Enter new Name, Tab to Description, clear it, Tab to Privacy, Space to toggle Private
+        for ch in "Rustacean".chars() {
+            let _ = update(&mut state, Action::ModalChar(ch));
+        }
+        let _ = update(&mut state, Action::ModalNextField);
+        for _ in 0..8 {
+            let _ = update(&mut state, Action::ModalBackspace);
+        }
+        let _ = update(&mut state, Action::ModalNextField);
+        let _ = update(&mut state, Action::ModalToggle);
+
+        let effects = update(&mut state, Action::ModalConfirm);
+        assert_eq!(
+            effects,
+            vec![Effect::UpdateList {
+                list_id: "L1".to_owned(),
+                name: "Rustacean".to_owned(),
+                description: None,
+                is_private: true,
+            }]
+        );
+
+        // Apply ListUpdated and verify local state
+        let _ = update(
+            &mut state,
+            Action::ListUpdated(StarList {
+                id: "L1".to_owned(),
+                name: "Rustacean".to_owned(),
+                description: None,
+                is_private: true,
+                repo_ids: Vec::new(),
+            }),
+        );
+        assert_eq!(state.lists[0].name, "Rustacean");
+        assert_eq!(state.lists[0].description, None);
+        assert!(state.lists[0].is_private);
     }
 }

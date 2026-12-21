@@ -128,6 +128,37 @@ pub struct PushProgress {
     pub current_repo: String,
 }
 
+/// Active focused field inside `ModalState::EditList`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum EditListField {
+    #[default]
+    Name,
+    Description,
+    Privacy,
+}
+
+impl EditListField {
+    /// Advances focus to the next field in the Edit List modal.
+    #[must_use]
+    pub const fn next(self) -> Self {
+        match self {
+            Self::Name => Self::Description,
+            Self::Description => Self::Privacy,
+            Self::Privacy => Self::Name,
+        }
+    }
+
+    /// Moves focus to the previous field in the Edit List modal.
+    #[must_use]
+    pub const fn prev(self) -> Self {
+        match self {
+            Self::Name => Self::Privacy,
+            Self::Description => Self::Name,
+            Self::Privacy => Self::Description,
+        }
+    }
+}
+
 /// Active modal overlay in `AppState`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum ModalState {
@@ -137,10 +168,15 @@ pub enum ModalState {
         name: String,
         validation_error: Option<String>,
     },
-    RenameList {
+    EditList {
         list_id: String,
         original_name: String,
+        original_description: String,
+        original_is_private: bool,
         name: String,
+        description: String,
+        is_private: bool,
+        focused_field: EditListField,
         validation_error: Option<String>,
     },
     ConfirmDeleteList {
@@ -376,6 +412,13 @@ impl AppState {
     #[must_use]
     pub fn is_list_dirty(&self, list_id: &str) -> bool {
         self.staged_orders.contains_key(list_id)
+    }
+
+    /// Returns true if the currently active Star List has an unpushed staged order.
+    #[must_use]
+    pub fn active_list_is_dirty(&self) -> bool {
+        self.active_user_list()
+            .is_some_and(|list| self.is_list_dirty(&list.id))
     }
 
     /// Returns true if any Star List has an unpushed staged order.

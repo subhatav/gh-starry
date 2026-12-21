@@ -26,6 +26,7 @@ query FetchUserLists($listsCursor: String) {
         id
         name
         description
+        isPrivate
         items(first: 100) {
           pageInfo {
             hasNextPage
@@ -130,18 +131,20 @@ mutation CreateUserList($name: String!) {
       id
       name
       description
+      isPrivate
     }
   }
 }
 ";
 
 pub const UPDATE_USER_LIST_MUTATION: &str = r"
-mutation UpdateUserList($listId: ID!, $name: String!) {
-  updateUserList(input: { listId: $listId, name: $name }) {
+mutation UpdateUserList($listId: ID!, $name: String!, $description: String, $isPrivate: Boolean!) {
+  updateUserList(input: { listId: $listId, name: $name, description: $description, isPrivate: $isPrivate }) {
     list {
       id
       name
       description
+      isPrivate
     }
   }
 }
@@ -220,10 +223,13 @@ pub struct ListsConnectionDto {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct UserListNodeDto {
     pub id: String,
     pub name: String,
     pub description: Option<String>,
+    #[serde(default)]
+    pub is_private: bool,
     pub items: ListItemsConnectionDto,
 }
 
@@ -347,10 +353,13 @@ pub struct MutatedListPayloadDto {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct MutatedListNodeDto {
     pub id: String,
     pub name: String,
     pub description: Option<String>,
+    #[serde(default)]
+    pub is_private: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -390,7 +399,7 @@ mod tests {
         let create_json = r#"{
             "data": {
                 "createUserList": {
-                    "list": { "id": "UL_1", "name": "Rust TUI", "description": null }
+                    "list": { "id": "UL_1", "name": "Rust TUI", "description": "Tools", "isPrivate": true }
                 }
             }
         }"#;
@@ -404,6 +413,8 @@ mod tests {
         {
             assert_eq!(list.id, "UL_1");
             assert_eq!(list.name, "Rust TUI");
+            assert_eq!(list.description.as_deref(), Some("Tools"));
+            assert!(list.is_private);
         }
     }
 
