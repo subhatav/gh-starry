@@ -1,5 +1,10 @@
 # gh-starry
 
+[![CI](https://github.com/subhatav/gh-starry/actions/workflows/ci.yml/badge.svg)](https://github.com/subhatav/gh-starry/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/subhatav/gh-starry?include_prereleases)](https://github.com/subhatav/gh-starry/releases)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![MSRV: 1.88+](https://img.shields.io/badge/rustc-1.88%2B-orange.svg)](Cargo.toml)
+
 A fast, lean Rust TUI for organizing, sorting, and reordering GitHub Star Lists directly on GitHub.com. Zero local database — GitHub is the single source of truth.
 
 ## Features
