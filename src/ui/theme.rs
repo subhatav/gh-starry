@@ -178,36 +178,36 @@ pub fn unsaved_badge() -> Style {
         .add_modifier(Modifier::BOLD)
 }
 
-/// Returns the platform-appropriate reorder keybinding hint for the Bottom Ribbon.
+/// Returns the platform-appropriate reorder key token for the Bottom Ribbon.
 #[must_use]
-pub const fn format_reorder_ribbon_hint(is_macos: bool) -> &'static str {
+pub const fn format_reorder_ribbon_key(is_macos: bool) -> &'static str {
     if is_macos {
-        "[Opt+↑/↓] "
+        "[Opt+↑/↓]"
     } else {
-        "[Alt+↑/↓] "
+        "[Alt+↑/↓]"
     }
 }
 
-/// Returns the reorder keybinding hint for the current compile target.
+/// Returns the reorder key token for the current compile target.
 #[must_use]
-pub const fn reorder_ribbon_hint() -> &'static str {
-    format_reorder_ribbon_hint(cfg!(target_os = "macos"))
+pub const fn reorder_ribbon_key() -> &'static str {
+    format_reorder_ribbon_key(cfg!(target_os = "macos"))
 }
 
-/// Returns the platform-appropriate reorder keybinding line for the Help modal.
+/// Returns the platform-appropriate reorder keybinding label for the Help modal.
 #[must_use]
-pub const fn format_reorder_help_hint(is_macos: bool) -> &'static str {
+pub const fn format_reorder_help_keys(is_macos: bool) -> &'static str {
     if is_macos {
-        "  Opt+Up / Opt+Dn Move repo up / down (staged)"
+        "Opt+Up / Opt+Dn"
     } else {
-        "  Alt+Up / Alt+Dn Move repo up / down (staged)"
+        "Alt+Up / Alt+Dn"
     }
 }
 
-/// Returns the reorder Help modal line for the current compile target.
+/// Returns the reorder Help modal keybinding label for the current compile target.
 #[must_use]
-pub const fn reorder_help_hint() -> &'static str {
-    format_reorder_help_hint(cfg!(target_os = "macos"))
+pub const fn reorder_help_keys() -> &'static str {
+    format_reorder_help_keys(cfg!(target_os = "macos"))
 }
 
 #[cfg(test)]
@@ -216,10 +216,9 @@ mod tests {
 
     #[test]
     fn platform_reorder_hints_use_opt_on_macos_and_alt_elsewhere() {
-        assert_eq!(format_reorder_ribbon_hint(true), "[Opt+↑/↓] ");
-        assert_eq!(format_reorder_ribbon_hint(false), "[Alt+↑/↓] ");
-        assert!(format_reorder_help_hint(true).contains("Opt+Up / Opt+Dn"));
-        assert!(!format_reorder_help_hint(true).contains("Alt+"));
-        assert!(format_reorder_help_hint(false).contains("Alt+Up / Alt+Dn"));
+        assert_eq!(format_reorder_ribbon_key(true), "[Opt+↑/↓]");
+        assert_eq!(format_reorder_ribbon_key(false), "[Alt+↑/↓]");
+        assert_eq!(format_reorder_help_keys(true), "Opt+Up / Opt+Dn");
+        assert_eq!(format_reorder_help_keys(false), "Alt+Up / Alt+Dn");
     }
 }
