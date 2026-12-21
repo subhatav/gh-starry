@@ -20,7 +20,7 @@ exclude = [
 [dependencies]
 anyhow = "1.0"
 crossterm = "0.29"
-ratatui = "0.29"
+ratatui = "0.30"
 reqwest = { version = "0.12", default-features = false, features = [
     "json",
     "rustls-tls",
