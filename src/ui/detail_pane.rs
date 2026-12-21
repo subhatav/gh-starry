@@ -3,8 +3,145 @@ use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Wrap};
 
-use crate::app::AppState;
+use crate::app::{AppState, PaneFocus, SidebarEntry};
 use crate::ui::theme;
+
+/// Pure view-model representing the active bottom keybinding ribbon mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RibbonContext {
+    SelectionMode { count: usize },
+    UnsavedOrder,
+    ViewsFocused,
+    ListsFocused,
+    ReposFocused { in_star_list: bool },
+}
+
+impl RibbonContext {
+    /// Derives the active bottom ribbon context solely from `AppState`.
+    #[must_use]
+    pub fn from_state(state: &AppState) -> Self {
+        if !state.selected_repo_ids.is_empty() {
+            return Self::SelectionMode {
+                count: state.selected_repo_ids.len(),
+            };
+        }
+
+        let active_entry = state.active_sidebar_entry();
+        if let SidebarEntry::List(idx) = active_entry
+            && let Some(list) = state.lists.get(idx)
+            && state.is_list_dirty(&list.id)
+        {
+            return Self::UnsavedOrder;
+        }
+
+        match state.focus {
+            PaneFocus::Lists => match active_entry {
+                SidebarEntry::List(_) => Self::ListsFocused,
+                SidebarEntry::AllStars | SidebarEntry::Uncategorized => Self::ViewsFocused,
+            },
+            PaneFocus::Repos => Self::ReposFocused {
+                in_star_list: matches!(active_entry, SidebarEntry::List(_)),
+            },
+        }
+    }
+}
+
+fn build_ribbon_line(ctx: RibbonContext) -> Line<'static> {
+    match ctx {
+        RibbonContext::SelectionMode { count } => Line::from(Span::styled(
+            format!(" {count} selected | [m] Assign to Lists  [Space] Toggle  [Esc] Clear "),
+            theme::selection_ribbon(),
+        )),
+        RibbonContext::UnsavedOrder => Line::from(vec![
+            Span::styled(" UNSAVED ORDER ", theme::unsaved_ribbon_hint()),
+            Span::raw("| "),
+            Span::styled("[p] ", theme::unsaved_ribbon_hint()),
+            Span::raw("Push Order "),
+            Span::styled("[u] ", theme::unsaved_ribbon_hint()),
+            Span::raw("Undo "),
+            Span::styled("[Alt+↑/↓] ", theme::key_hint()),
+            Span::raw("Reorder "),
+            Span::styled("[s] ", theme::key_hint()),
+            Span::raw("Sort "),
+            Span::styled("[v] ", theme::key_hint()),
+            Span::raw("Reverse "),
+            Span::styled("[?] ", theme::key_hint()),
+            Span::raw("Help"),
+        ]),
+        RibbonContext::ViewsFocused => Line::from(vec![
+            Span::styled(" [j/k] ", theme::key_hint()),
+            Span::raw("Nav "),
+            Span::styled("[Tab/Enter] ", theme::key_hint()),
+            Span::raw("Repos "),
+            Span::styled("[/] ", theme::key_hint()),
+            Span::raw("Filter "),
+            Span::styled("[r] ", theme::key_hint()),
+            Span::raw("Sync "),
+            Span::styled("[e] ", theme::key_hint()),
+            Span::raw("Export "),
+            Span::styled("[a] ", theme::key_hint()),
+            Span::raw("Account "),
+            Span::styled("[?] ", theme::key_hint()),
+            Span::raw("Help"),
+        ]),
+        RibbonContext::ListsFocused => Line::from(vec![
+            Span::styled(" [n] ", theme::key_hint()),
+            Span::raw("New "),
+            Span::styled("[c] ", theme::key_hint()),
+            Span::raw("Rename "),
+            Span::styled("[d] ", theme::key_hint()),
+            Span::raw("Delete "),
+            Span::styled("[Tab/Enter] ", theme::key_hint()),
+            Span::raw("Repos "),
+            Span::styled("[r] ", theme::key_hint()),
+            Span::raw("Sync "),
+            Span::styled("[e] ", theme::key_hint()),
+            Span::raw("Export "),
+            Span::styled("[?] ", theme::key_hint()),
+            Span::raw("Help"),
+        ]),
+        RibbonContext::ReposFocused { in_star_list: true } => Line::from(vec![
+            Span::styled(" [Enter/i] ", theme::key_hint()),
+            Span::raw("Detail "),
+            Span::styled("[Space] ", theme::key_hint()),
+            Span::raw("Select "),
+            Span::styled("[m] ", theme::key_hint()),
+            Span::raw("Lists "),
+            Span::styled("[Alt+↑/↓] ", theme::key_hint()),
+            Span::raw("Reorder "),
+            Span::styled("[s] ", theme::key_hint()),
+            Span::raw("Sort "),
+            Span::styled("[v] ", theme::key_hint()),
+            Span::raw("Reverse "),
+            Span::styled("[/] ", theme::key_hint()),
+            Span::raw("Filter "),
+            Span::styled("[o] ", theme::key_hint()),
+            Span::raw("Open "),
+            Span::styled("[?] ", theme::key_hint()),
+            Span::raw("Help"),
+        ]),
+        RibbonContext::ReposFocused {
+            in_star_list: false,
+        } => Line::from(vec![
+            Span::styled(" [Enter/i] ", theme::key_hint()),
+            Span::raw("Detail "),
+            Span::styled("[Space] ", theme::key_hint()),
+            Span::raw("Select "),
+            Span::styled("[m] ", theme::key_hint()),
+            Span::raw("Lists "),
+            Span::styled("[/] ", theme::key_hint()),
+            Span::raw("Filter "),
+            Span::styled("[o] ", theme::key_hint()),
+            Span::raw("Open "),
+            Span::styled("[e] ", theme::key_hint()),
+            Span::raw("Export "),
+            Span::styled("[r] ", theme::key_hint()),
+            Span::raw("Sync "),
+            Span::styled("[?] ", theme::key_hint()),
+            Span::raw("Help"),
+        ]),
+    }
+}
 
 /// Renders the bottom detail pane (selected repository wrapped description + memberships)
 /// and the contextual keybinding footer (status and rate limit live in the Top Header Bar).
@@ -59,28 +196,8 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
         .wrap(Wrap { trim: true });
     frame.render_widget(detail, chunks[0]);
 
-    let footer = Paragraph::new(Line::from(vec![
-        Span::styled(" [j/k] ", theme::key_hint()),
-        Span::raw("Nav "),
-        Span::styled("[Tab] ", theme::key_hint()),
-        Span::raw("Pane "),
-        Span::styled("[Enter/i] ", theme::key_hint()),
-        Span::raw("Detail "),
-        Span::styled("[[/]] ", theme::key_hint()),
-        Span::raw("Resize "),
-        Span::styled("[m] ", theme::key_hint()),
-        Span::raw("Lists "),
-        Span::styled("[s/S] ", theme::key_hint()),
-        Span::raw("Sort "),
-        Span::styled("[/] ", theme::key_hint()),
-        Span::raw("Filter "),
-        Span::styled("[e] ", theme::key_hint()),
-        Span::raw("Export "),
-        Span::styled("[o] ", theme::key_hint()),
-        Span::raw("Open "),
-        Span::styled("[?] ", theme::key_hint()),
-        Span::raw("Help"),
-    ]));
+    let ribbon_ctx = RibbonContext::from_state(state);
+    let footer = Paragraph::new(build_ribbon_line(ribbon_ctx));
     frame.render_widget(footer, chunks[1]);
 }
 
@@ -133,5 +250,73 @@ mod tests {
         assert!(text.contains("multiple lines"));
         assert!(!text.contains("Rate Limit"));
         assert!(!text.contains("4999/5000"));
+    }
+
+    #[test]
+    fn ribbon_context_priority_and_rendering() {
+        use crate::domain::StarList;
+
+        let mut state = AppState::new();
+        state.lists.push(StarList {
+            id: "L1".to_owned(),
+            name: "Rust".to_owned(),
+            description: None,
+            repo_ids: vec!["R1".to_owned(), "R2".to_owned()],
+        });
+
+        // 1. ViewsFocused (All Stars)
+        state.focus = PaneFocus::Lists;
+        state.selected_sidebar = 0;
+        assert_eq!(
+            RibbonContext::from_state(&state),
+            RibbonContext::ViewsFocused
+        );
+
+        // 2. ListsFocused (Star List)
+        state.selected_sidebar = 2;
+        assert_eq!(
+            RibbonContext::from_state(&state),
+            RibbonContext::ListsFocused
+        );
+
+        // 3. ReposFocused inside Star List
+        state.focus = PaneFocus::Repos;
+        assert_eq!(
+            RibbonContext::from_state(&state),
+            RibbonContext::ReposFocused { in_star_list: true }
+        );
+
+        // 4. UnsavedOrder takes precedence over normal ReposFocused
+        state
+            .staged_orders
+            .insert("L1".to_owned(), vec!["R2".to_owned(), "R1".to_owned()]);
+        assert_eq!(
+            RibbonContext::from_state(&state),
+            RibbonContext::UnsavedOrder
+        );
+
+        // 5. SelectionMode takes highest precedence over UnsavedOrder
+        state.selected_repo_ids.insert("R1".to_owned());
+        state.selected_repo_ids.insert("R2".to_owned());
+        assert_eq!(
+            RibbonContext::from_state(&state),
+            RibbonContext::SelectionMode { count: 2 }
+        );
+
+        // Render SelectionMode on a narrow 60-col terminal without panic
+        let backend = TestBackend::new(60, 6);
+        let mut terminal = Terminal::new(backend).expect("test backend");
+        terminal
+            .draw(|f| render(f, f.area(), &state))
+            .expect("draw");
+        let text: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(ratatui::buffer::Cell::symbol)
+            .collect();
+        assert!(text.contains("2 selected"));
+        assert!(text.contains("[m] Assign"));
     }
 }
