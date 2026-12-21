@@ -9,6 +9,8 @@
 
 # Build Artifacts
 /target/
+*.rs.bk
+*.swp
 
 # Secrets & Environment
 .env
