@@ -1,0 +1,94 @@
+use ratatui::layout::{Constraint, Rect};
+use ratatui::widgets::{Block, Borders, Cell, Paragraph, Row, Table, TableState};
+use ratatui::Frame;
+
+use crate::app::{AppState, PaneFocus, SidebarEntry, SyncStatus};
+use crate::ui::theme;
+
+/// Renders the right-hand Repositories table for the active sidebar entry.
+pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
+    let focused = state.focus == PaneFocus::Repos;
+    let border_style = if focused {
+        theme::border_focused()
+    } else {
+        theme::border_unfocused()
+    };
+
+    let visible = state.visible_repos();
+    let active_title = match state.active_sidebar_entry() {
+        SidebarEntry::AllStars => format!(" All Stars ({}) ", visible.len()),
+        SidebarEntry::Uncategorized => format!(" Uncategorized ({}) ", visible.len()),
+        SidebarEntry::List(idx) => {
+            let name = state.lists.get(idx).map_or("List", |l| l.name.as_str());
+            format!(" [{name}] ({}) ", visible.len())
+        }
+    };
+
+    let block = Block::default()
+        .title(active_title)
+        .borders(Borders::ALL)
+        .border_style(border_style);
+
+    if visible.is_empty() {
+        let message = if state.sync_status == SyncStatus::Loading {
+            "Syncing starred repositories from GitHub.com..."
+        } else {
+            "No repositories in this view."
+        };
+        let empty = Paragraph::new(message).style(theme::muted()).block(block);
+        frame.render_widget(empty, area);
+        return;
+    }
+
+    let rows: Vec<Row> = visible
+        .iter()
+        .map(|repo| {
+            let stars = format_stars(repo.stargazer_count);
+            let lang = repo.primary_language.as_deref().unwrap_or("-");
+            let updated = repo
+                .updated_at
+                .get(..10)
+                .unwrap_or(repo.updated_at.as_str());
+            Row::new(vec![
+                Cell::from(repo.name_with_owner.as_str()),
+                Cell::from(stars),
+                Cell::from(lang),
+                Cell::from(updated),
+            ])
+        })
+        .collect();
+
+    let widths = [
+        Constraint::Min(24),
+        Constraint::Length(8),
+        Constraint::Length(14),
+        Constraint::Length(12),
+    ];
+
+    let highlight = if focused {
+        theme::highlight_focused()
+    } else {
+        theme::highlight_unfocused()
+    };
+
+    let mut table_state = TableState::default();
+    table_state.select(Some(state.selected_repo));
+
+    let header = Row::new(vec!["Repository", "Stars", "Language", "Updated"]).style(theme::muted());
+    let table = Table::new(rows, widths)
+        .header(header)
+        .block(block)
+        .row_highlight_style(highlight)
+        .highlight_symbol("▸ ");
+
+    frame.render_stateful_widget(table, area, &mut table_state);
+}
+
+#[allow(clippy::cast_precision_loss)]
+fn format_stars(count: u64) -> String {
+    if count >= 1_000 {
+        format!("{:.1}k", count as f64 / 1_000.0)
+    } else {
+        count.to_string()
+    }
+}
