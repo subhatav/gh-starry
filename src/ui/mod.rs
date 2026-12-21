@@ -1,29 +1,158 @@
 pub mod detail_pane;
+pub mod header;
 pub mod lists_pane;
 pub mod modal;
 pub mod repos_pane;
 pub mod theme;
 
 use ratatui::Frame;
-use ratatui::layout::{Constraint, Direction, Layout};
+use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::Paragraph;
 
 use crate::app::AppState;
 
-/// Renders the root 2-pane TUI layout (Lists sidebar + Repos table + Detail/Status bar)
-/// and any active modal overlay.
+/// Minimum usable terminal width in columns.
+pub const MIN_TERMINAL_WIDTH: u16 = 60;
+/// Minimum usable terminal height in rows.
+pub const MIN_TERMINAL_HEIGHT: u16 = 16;
+/// Minimum sidebar column width when rendering the normal layout.
+pub const MIN_SIDEBAR_COLS: u16 = 18;
+/// Maximum sidebar column width when rendering the normal layout.
+pub const MAX_SIDEBAR_COLS: u16 = 52;
+/// Minimum column width reserved for the right repository pane.
+pub const MIN_REPOS_COLS: u16 = 30;
+
+/// Computes the left sidebar width in columns from the total terminal width and
+/// percentage split, clamped to sensible min/max bounds so neither pane collapses.
+#[must_use]
+pub fn compute_sidebar_width(total_width: u16, pct: u16) -> u16 {
+    let raw = (u32::from(total_width) * u32::from(pct)) / 100;
+    let max_allowed = total_width
+        .saturating_sub(MIN_REPOS_COLS)
+        .min(MAX_SIDEBAR_COLS);
+    let min_allowed = MIN_SIDEBAR_COLS.min(max_allowed);
+    let clamped = raw.clamp(u32::from(min_allowed), u32::from(max_allowed));
+    u16::try_from(clamped).unwrap_or(min_allowed)
+}
+
+/// Renders the root TUI layout:
+/// - `< 60x16` guard: centered "Terminal too small" message
+/// - Top Header Bar (1 row)
+/// - 2-pane workspace (split left sidebar + right repository table)
+/// - Bottom wrapped detail pane + keybinding footer (6 rows)
+/// - Active modal overlay
 pub fn render(frame: &mut Frame, state: &AppState) {
+    let area = frame.area();
+    if area.width < MIN_TERMINAL_WIDTH || area.height < MIN_TERMINAL_HEIGHT {
+        render_too_small(frame, area);
+        return;
+    }
+
     let vertical = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Min(5), Constraint::Length(5)])
-        .split(frame.area());
+        .constraints([
+            Constraint::Length(1),
+            Constraint::Min(5),
+            Constraint::Length(6),
+        ])
+        .split(area);
 
+    let sidebar_w = compute_sidebar_width(vertical[1].width, state.sidebar_width_pct);
     let horizontal = Layout::default()
         .direction(Direction::Horizontal)
-        .constraints([Constraint::Length(28), Constraint::Min(30)])
-        .split(vertical[0]);
+        .constraints([
+            Constraint::Length(sidebar_w),
+            Constraint::Min(MIN_REPOS_COLS),
+        ])
+        .split(vertical[1]);
 
+    header::render(frame, vertical[0], state);
     lists_pane::render(frame, horizontal[0], state);
     repos_pane::render(frame, horizontal[1], state);
-    detail_pane::render(frame, vertical[1], state);
+    detail_pane::render(frame, vertical[2], state);
     modal::render(frame, state);
+}
+
+fn render_too_small(frame: &mut Frame, area: Rect) {
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+
+    let lines = vec![
+        Line::from(Span::styled("Terminal too small", theme::error_style())),
+        Line::from(format!(
+            "Current: {}x{}  |  Minimum: {}x{}",
+            area.width, area.height, MIN_TERMINAL_WIDTH, MIN_TERMINAL_HEIGHT
+        )),
+        Line::from(Span::styled(
+            "Resize window or press q to quit",
+            theme::muted(),
+        )),
+    ];
+
+    let msg_height = u16::try_from(lines.len()).unwrap_or(3).min(area.height);
+    let top_pad = area.height.saturating_sub(msg_height) / 2;
+    let centered = Rect::new(
+        area.x,
+        area.y.saturating_add(top_pad),
+        area.width,
+        msg_height,
+    );
+    frame.render_widget(Paragraph::new(lines).alignment(Alignment::Center), centered);
+}
+
+#[cfg(test)]
+mod tests {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    use super::*;
+
+    fn buffer_text(terminal: &Terminal<TestBackend>) -> String {
+        terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(ratatui::buffer::Cell::symbol)
+            .collect()
+    }
+
+    #[test]
+    fn compute_sidebar_width_clamps_to_bounds() {
+        assert_eq!(compute_sidebar_width(120, 30), 36);
+        assert_eq!(compute_sidebar_width(60, 30), 18);
+        assert_eq!(compute_sidebar_width(240, 30), MAX_SIDEBAR_COLS);
+        assert_eq!(compute_sidebar_width(120, 20), 24);
+        assert_eq!(compute_sidebar_width(120, 45), MAX_SIDEBAR_COLS);
+    }
+
+    #[test]
+    fn small_terminal_guard_renders_message_and_handles_zero_size() {
+        let state = AppState::new();
+
+        for (w, h) in [(59, 16), (60, 15), (20, 5), (0, 0)] {
+            let backend = TestBackend::new(w, h);
+            let mut terminal = Terminal::new(backend).expect("test backend");
+            terminal.draw(|f| render(f, &state)).expect("draw");
+            if w >= 20 && h >= 5 {
+                let text = buffer_text(&terminal);
+                assert!(text.contains("Terminal too small"));
+            }
+        }
+    }
+
+    #[test]
+    fn terminal_recovers_at_minimum_usable_size() {
+        let state = AppState::new();
+        let backend = TestBackend::new(MIN_TERMINAL_WIDTH, MIN_TERMINAL_HEIGHT);
+        let mut terminal = Terminal::new(backend).expect("test backend");
+        terminal.draw(|f| render(f, &state)).expect("draw");
+        let text = buffer_text(&terminal);
+        assert!(!text.contains("Terminal too small"));
+        assert!(text.contains("gh-starry"));
+        assert!(text.contains("Views"));
+        assert!(text.contains("Lists"));
+    }
 }

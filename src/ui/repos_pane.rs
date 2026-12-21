@@ -1,6 +1,6 @@
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Rect};
-use ratatui::widgets::{Block, Borders, Cell, Paragraph, Row, Table, TableState};
+use ratatui::widgets::{Cell, Paragraph, Row, Table, TableState};
 
 use crate::app::{AppState, PaneFocus, SidebarEntry, SyncStatus};
 use crate::ui::theme;
@@ -9,11 +9,6 @@ use crate::ui::theme;
 #[allow(clippy::too_many_lines)]
 pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
     let focused = state.focus == PaneFocus::Repos;
-    let border_style = if focused {
-        theme::border_focused()
-    } else {
-        theme::border_unfocused()
-    };
 
     let visible = state.visible_repos();
     let selected_suffix = if state.selected_repo_ids.is_empty() {
@@ -62,10 +57,7 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
         }
     };
 
-    let block = Block::default()
-        .title(active_title)
-        .borders(Borders::ALL)
-        .border_style(border_style);
+    let block = theme::rounded_block(&active_title, focused);
 
     if visible.is_empty() {
         let message = if state.sync_status == SyncStatus::Loading {

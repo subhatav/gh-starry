@@ -48,6 +48,7 @@ fn install_panic_hook() {
     }));
 }
 
+#[allow(clippy::too_many_lines)]
 fn map_key_to_action(key: KeyEvent, state: &AppState) -> Option<Action> {
     if key.kind != KeyEventKind::Press {
         return None;
@@ -81,6 +82,12 @@ fn map_key_to_action(key: KeyEvent, state: &AppState) -> Option<Action> {
             _ => None,
         },
         ModalState::PushInProgress(_) => None,
+        ModalState::RepoDetail { .. } => match key.code {
+            KeyCode::Char('j') | KeyCode::Down => Some(Action::ModalMoveDown),
+            KeyCode::Char('k') | KeyCode::Up => Some(Action::ModalMoveUp),
+            KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q' | 'i') => Some(Action::ModalCancel),
+            _ => None,
+        },
         ModalState::Help => match key.code {
             KeyCode::Esc | KeyCode::Char('?' | 'q') => Some(Action::ModalCancel),
             _ => None,
@@ -115,6 +122,11 @@ fn map_key_to_action(key: KeyEvent, state: &AppState) -> Option<Action> {
             KeyCode::Char('h') | KeyCode::Left => Some(Action::FocusLists),
             KeyCode::Char('l') | KeyCode::Right => Some(Action::FocusRepos),
             KeyCode::Tab => Some(Action::ToggleFocus),
+            KeyCode::Char('[') => Some(Action::ResizeSidebarShrink),
+            KeyCode::Char(']') => Some(Action::ResizeSidebarGrow),
+            KeyCode::Char('i') => Some(Action::OpenRepoDetail),
+            KeyCode::Enter if state.focus == PaneFocus::Repos => Some(Action::OpenRepoDetail),
+            KeyCode::Enter if state.focus == PaneFocus::Lists => Some(Action::FocusRepos),
             KeyCode::Char(' ') => Some(Action::ToggleMultiSelect),
             KeyCode::Esc => {
                 if state.filter_query.is_empty() {

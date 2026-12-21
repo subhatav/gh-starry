@@ -3,6 +3,15 @@ use std::collections::{HashMap, HashSet};
 use crate::domain::{RateLimit, Repository, StarList, matches_filter};
 use crate::export::{ExportFormat, ExportScope};
 
+/// Default left sidebar width as a percentage of terminal width.
+pub const DEFAULT_SIDEBAR_PCT: u16 = 30;
+/// Minimum left sidebar width percentage.
+pub const MIN_SIDEBAR_PCT: u16 = 20;
+/// Maximum left sidebar width percentage.
+pub const MAX_SIDEBAR_PCT: u16 = 45;
+/// Interactive `[` / `]` resize step in percentage points.
+pub const SIDEBAR_RESIZE_STEP: u16 = 2;
+
 /// Active pane focus in the 2-pane TUI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PaneFocus {
@@ -158,11 +167,14 @@ pub enum ModalState {
         dirty_warning: Option<usize>,
         error: Option<String>,
     },
+    RepoDetail {
+        scroll: u16,
+    },
     Help,
 }
 
 /// Complete in-memory TUI application state.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppState {
     pub viewer_login: Option<String>,
     pub lists: Vec<StarList>,
@@ -175,11 +187,36 @@ pub struct AppState {
     pub staged_orders: HashMap<String, Vec<String>>,
     pub filter_query: String,
     pub filter_editing: bool,
+    pub sidebar_width_pct: u16,
     pub sync_status: SyncStatus,
     pub modal: ModalState,
     pub toast: Option<Toast>,
     pub mutation_in_flight: bool,
     pub should_quit: bool,
+}
+
+impl Default for AppState {
+    fn default() -> Self {
+        Self {
+            viewer_login: None,
+            lists: Vec::new(),
+            repos: Vec::new(),
+            rate_limit: None,
+            focus: PaneFocus::default(),
+            selected_sidebar: 0,
+            selected_repo: 0,
+            selected_repo_ids: HashSet::new(),
+            staged_orders: HashMap::new(),
+            filter_query: String::new(),
+            filter_editing: false,
+            sidebar_width_pct: DEFAULT_SIDEBAR_PCT,
+            sync_status: SyncStatus::default(),
+            modal: ModalState::default(),
+            toast: None,
+            mutation_in_flight: false,
+            should_quit: false,
+        }
+    }
 }
 
 impl AppState {

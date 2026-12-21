@@ -1,21 +1,20 @@
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Paragraph};
+use ratatui::widgets::{Paragraph, Wrap};
 
-use crate::app::{AppState, SyncStatus, ToastKind};
+use crate::app::AppState;
 use crate::ui::theme;
 
-/// Renders the bottom detail bar (selected repo description, list memberships, rate limit)
-/// and keybinding/status/toast footer.
-#[allow(clippy::too_many_lines)]
+/// Renders the bottom detail pane (selected repository wrapped description + memberships)
+/// and the contextual keybinding footer (status and rate limit live in the Top Header Bar).
 pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
     let chunks = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Length(4), Constraint::Length(1)])
+        .constraints([Constraint::Length(5), Constraint::Length(1)])
         .split(area);
 
-    let (desc_line, lists_line) = if let Some(repo) = state.selected_repository() {
+    let (title, lines) = if let Some(repo) = state.selected_repository() {
         let desc = repo
             .description
             .as_deref()
@@ -31,90 +30,48 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
                 .collect::<Vec<_>>()
                 .join(" ")
         };
-        let topics_suffix = if repo.topics.is_empty() {
-            String::new()
-        } else {
-            format!("  |  Topics: {}", repo.topics.join(", "))
-        };
+        let mut header_parts = vec![
+            Span::styled("Lists: ", theme::muted()),
+            Span::raw(memberships),
+        ];
+        if !repo.topics.is_empty() {
+            header_parts.push(Span::styled(
+                format!("  |  Topics: {}", repo.topics.join(", ")),
+                theme::muted(),
+            ));
+        }
         (
-            Line::from(format!("{} — {desc}", repo.name_with_owner)),
-            Line::from(vec![
-                Span::styled("Lists: ", theme::muted()),
-                Span::raw(memberships),
-                Span::styled(topics_suffix, theme::muted()),
-            ]),
+            format!(" {} ", repo.name_with_owner),
+            vec![Line::from(header_parts), Line::from(desc)],
         )
     } else {
         (
-            Line::from(Span::styled("No repository selected.", theme::muted())),
-            Line::from(""),
+            " Details ".to_owned(),
+            vec![Line::from(Span::styled(
+                "No repository selected.",
+                theme::muted(),
+            ))],
         )
     };
 
-    let detail = Paragraph::new(vec![desc_line, lists_line]).block(
-        Block::default()
-            .borders(Borders::ALL)
-            .border_style(theme::border_unfocused()),
-    );
+    let detail = Paragraph::new(lines)
+        .block(theme::rounded_block(&title, false))
+        .wrap(Wrap { trim: true });
     frame.render_widget(detail, chunks[0]);
 
-    let rate_limit_span = match &state.rate_limit {
-        Some(rl) if rl.remaining == 0 => Span::styled(
-            format!(
-                "Rate Limit EXHAUSTED (0/{}, resets {})",
-                rl.limit, rl.reset_at
-            ),
-            theme::error_style(),
-        ),
-        Some(rl) => Span::styled(
-            format!("Rate Limit: {}/{}", rl.remaining, rl.limit),
-            theme::muted(),
-        ),
-        None => Span::styled("Rate Limit: --", theme::muted()),
-    };
-
-    let status_span = if state.mutation_in_flight {
-        Span::styled(" [Saving...]", theme::loading_style())
-    } else if let Some(toast) = &state.toast {
-        let style = match toast.kind {
-            ToastKind::Info => theme::loading_style(),
-            ToastKind::Success => theme::success_style(),
-            ToastKind::Error => theme::error_style(),
-        };
-        Span::styled(format!(" [{}]", toast.message), style)
-    } else {
-        match &state.sync_status {
-            SyncStatus::Idle => Span::raw(""),
-            SyncStatus::Loading => Span::styled(" [Syncing...]", theme::loading_style()),
-            SyncStatus::Error(msg) => {
-                Span::styled(format!(" [Error: {msg}]"), theme::error_style())
-            }
-        }
-    };
-
-    let user_span = match &state.viewer_login {
-        Some(login) => Span::styled(format!("@{login} | "), theme::key_hint()),
-        None => Span::raw(""),
-    };
-
     let footer = Paragraph::new(Line::from(vec![
-        user_span,
-        Span::styled("[j/k] ", theme::key_hint()),
+        Span::styled(" [j/k] ", theme::key_hint()),
         Span::raw("Nav "),
         Span::styled("[Tab] ", theme::key_hint()),
         Span::raw("Pane "),
-        Span::styled("[Space] ", theme::key_hint()),
-        Span::raw("Sel "),
+        Span::styled("[Enter/i] ", theme::key_hint()),
+        Span::raw("Detail "),
+        Span::styled("[[/]] ", theme::key_hint()),
+        Span::raw("Resize "),
         Span::styled("[m] ", theme::key_hint()),
         Span::raw("Lists "),
         Span::styled("[s/S] ", theme::key_hint()),
         Span::raw("Sort "),
-        Span::styled("[J/K] ", theme::key_hint()),
-        Span::raw("Move "),
-        Span::styled("[P] ", theme::key_hint()),
-        Span::raw("Push "),
-        Span::styled("[u] ", theme::key_hint()),
-        Span::raw("Undo "),
         Span::styled("[/] ", theme::key_hint()),
         Span::raw("Filter "),
         Span::styled("[e] ", theme::key_hint()),
@@ -122,9 +79,59 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
         Span::styled("[o] ", theme::key_hint()),
         Span::raw("Open "),
         Span::styled("[?] ", theme::key_hint()),
-        Span::raw("Help | "),
-        rate_limit_span,
-        status_span,
+        Span::raw("Help"),
     ]));
     frame.render_widget(footer, chunks[1]);
+}
+
+#[cfg(test)]
+mod tests {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    use super::*;
+    use crate::domain::{RateLimit, Repository};
+
+    #[test]
+    fn detail_pane_wraps_long_description_and_omits_rate_limit() {
+        let mut state = AppState::new();
+        state.rate_limit = Some(RateLimit {
+            limit: 5000,
+            remaining: 4999,
+            reset_at: "2026-12-21T12:00:00Z".to_owned(),
+        });
+        state.repos.push(Repository {
+            id: "R1".to_owned(),
+            name_with_owner: "owner/long-desc-repo".to_owned(),
+            description: Some(
+                "This is a deliberately long repository description that should wrap across multiple lines inside the bottom detail pane without clipping mid-sentence."
+                    .to_owned(),
+            ),
+            url: "https://github.com/owner/long-desc-repo".to_owned(),
+            stargazer_count: 42,
+            primary_language: Some("Rust".to_owned()),
+            topics: vec!["tui".to_owned(), "rust".to_owned()],
+            updated_at: "2026-12-21T00:00:00Z".to_owned(),
+            starred_at: "2026-12-20T00:00:00Z".to_owned(),
+            list_ids: Vec::new(),
+        });
+
+        let backend = TestBackend::new(70, 6);
+        let mut terminal = Terminal::new(backend).expect("test backend");
+        terminal
+            .draw(|f| render(f, f.area(), &state))
+            .expect("draw");
+        let text: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(ratatui::buffer::Cell::symbol)
+            .collect();
+
+        assert!(text.contains("owner/long-desc-repo"));
+        assert!(text.contains("multiple lines"));
+        assert!(!text.contains("Rate Limit"));
+        assert!(!text.contains("4999/5000"));
+    }
 }

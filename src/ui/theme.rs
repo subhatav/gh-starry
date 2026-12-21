@@ -1,4 +1,34 @@
 use ratatui::style::{Color, Modifier, Style};
+use ratatui::widgets::{Block, BorderType, Borders};
+
+/// Builds a rounded-border block with focus-aware styling.
+#[must_use]
+pub fn rounded_block(title: &str, focused: bool) -> Block<'_> {
+    let border_style = if focused {
+        border_focused()
+    } else {
+        border_unfocused()
+    };
+    Block::default()
+        .title(title)
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(border_style)
+}
+
+/// Top header bar title style.
+#[must_use]
+pub fn header_title() -> Style {
+    Style::default()
+        .fg(Color::Cyan)
+        .add_modifier(Modifier::BOLD)
+}
+
+/// Top header bar username style.
+#[must_use]
+pub fn header_user() -> Style {
+    Style::default().fg(Color::White)
+}
 
 /// Focused pane border style.
 #[must_use]

@@ -243,6 +243,9 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
                     let max_idx = SortMode::ALL.len().saturating_sub(1);
                     *selected = (*selected + 1).min(max_idx);
                 }
+                ModalState::RepoDetail { scroll } => {
+                    *scroll = scroll.saturating_add(1);
+                }
                 _ => {}
             }
             Vec::new()
@@ -251,6 +254,9 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
             match &mut state.modal {
                 ModalState::ManageLists { selected, .. } | ModalState::SortPicker { selected } => {
                     *selected = selected.saturating_sub(1);
+                }
+                ModalState::RepoDetail { scroll } => {
+                    *scroll = scroll.saturating_sub(1);
                 }
                 _ => {}
             }
@@ -343,6 +349,26 @@ fn handle_normal_action(state: &mut AppState, action: &Action) -> Vec<Effect> {
                 PaneFocus::Lists => PaneFocus::Repos,
                 PaneFocus::Repos => PaneFocus::Lists,
             };
+            Vec::new()
+        }
+        Action::ResizeSidebarShrink => {
+            state.sidebar_width_pct = state
+                .sidebar_width_pct
+                .saturating_sub(crate::app::state::SIDEBAR_RESIZE_STEP)
+                .max(crate::app::state::MIN_SIDEBAR_PCT);
+            Vec::new()
+        }
+        Action::ResizeSidebarGrow => {
+            state.sidebar_width_pct = state
+                .sidebar_width_pct
+                .saturating_add(crate::app::state::SIDEBAR_RESIZE_STEP)
+                .min(crate::app::state::MAX_SIDEBAR_PCT);
+            Vec::new()
+        }
+        Action::OpenRepoDetail => {
+            if state.selected_repository().is_some() {
+                state.modal = ModalState::RepoDetail { scroll: 0 };
+            }
             Vec::new()
         }
         Action::Refresh => {
@@ -643,7 +669,7 @@ fn handle_modal_backspace(state: &mut AppState) {
 #[allow(clippy::too_many_lines)]
 fn handle_modal_confirm(state: &mut AppState) -> Vec<Effect> {
     match std::mem::take(&mut state.modal) {
-        ModalState::None | ModalState::Help => Vec::new(),
+        ModalState::None | ModalState::Help | ModalState::RepoDetail { .. } => Vec::new(),
         ModalState::CreateList { name, .. } => {
             let trimmed = name.trim().to_owned();
             if trimmed.is_empty() {
@@ -1494,6 +1520,53 @@ mod tests {
         assert_eq!(state.lists.len(), 0);
         assert_eq!(state.repos.len(), 0);
         assert!(!state.has_dirty_orders());
+        assert_eq!(state.modal, ModalState::None);
+    }
+
+    #[test]
+    fn sidebar_resize_steps_and_clamps_to_bounds() {
+        let mut state = AppState::new();
+        assert_eq!(
+            state.sidebar_width_pct,
+            crate::app::state::DEFAULT_SIDEBAR_PCT
+        );
+
+        let _ = update(&mut state, Action::ResizeSidebarShrink);
+        assert_eq!(state.sidebar_width_pct, 28);
+
+        for _ in 0..20 {
+            let _ = update(&mut state, Action::ResizeSidebarShrink);
+        }
+        assert_eq!(state.sidebar_width_pct, crate::app::state::MIN_SIDEBAR_PCT);
+
+        for _ in 0..30 {
+            let _ = update(&mut state, Action::ResizeSidebarGrow);
+        }
+        assert_eq!(state.sidebar_width_pct, crate::app::state::MAX_SIDEBAR_PCT);
+    }
+
+    #[test]
+    fn repo_detail_modal_opens_scrolls_and_closes() {
+        let mut state = AppState::new();
+        // Empty repo list -> no-op
+        let _ = update(&mut state, Action::OpenRepoDetail);
+        assert_eq!(state.modal, ModalState::None);
+
+        let _ = update(&mut state, Action::SyncSucceeded(sample_snapshot()));
+        let _ = update(&mut state, Action::OpenRepoDetail);
+        assert_eq!(state.modal, ModalState::RepoDetail { scroll: 0 });
+
+        let _ = update(&mut state, Action::ModalMoveUp);
+        assert_eq!(state.modal, ModalState::RepoDetail { scroll: 0 });
+
+        let _ = update(&mut state, Action::ModalMoveDown);
+        let _ = update(&mut state, Action::ModalMoveDown);
+        assert_eq!(state.modal, ModalState::RepoDetail { scroll: 2 });
+
+        let _ = update(&mut state, Action::ModalMoveUp);
+        assert_eq!(state.modal, ModalState::RepoDetail { scroll: 1 });
+
+        let _ = update(&mut state, Action::ModalCancel);
         assert_eq!(state.modal, ModalState::None);
     }
 }

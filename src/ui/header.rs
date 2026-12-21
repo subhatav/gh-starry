@@ -1,0 +1,167 @@
+use ratatui::Frame;
+use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
+use ratatui::style::Style;
+use ratatui::text::{Line, Span};
+use ratatui::widgets::Paragraph;
+
+use crate::app::{AppState, SyncStatus, ToastKind};
+use crate::domain::RateLimit;
+use crate::ui::theme;
+
+/// Formats the GitHub API rate-limit indicator responsively based on available terminal width
+/// so it never overflows or clips off-screen at any usable width (`>= 60` columns).
+#[must_use]
+pub fn format_rate_limit(rate_limit: Option<&RateLimit>, area_width: u16) -> (String, Style) {
+    match rate_limit {
+        Some(rl) if rl.remaining == 0 => {
+            let text = if area_width >= 95 {
+                format!("Rate Limit EXHAUSTED (0/{})", rl.limit)
+            } else {
+                format!("RL EXHAUSTED 0/{}", rl.limit)
+            };
+            (text, theme::error_style())
+        }
+        Some(rl) => {
+            let text = if area_width >= 90 {
+                format!("Rate Limit: {}/{}", rl.remaining, rl.limit)
+            } else if area_width >= 72 {
+                format!("RL: {}/{}", rl.remaining, rl.limit)
+            } else if rl.limit >= 1000 && rl.limit.is_multiple_of(1000) {
+                format!("{}/{}k", rl.remaining, rl.limit / 1000)
+            } else {
+                format!("{}/{}", rl.remaining, rl.limit)
+            };
+            (text, theme::muted())
+        }
+        None => {
+            let text = if area_width >= 90 {
+                "Rate Limit: --".to_owned()
+            } else {
+                "RL: --".to_owned()
+            };
+            (text, theme::muted())
+        }
+    }
+}
+
+/// Renders the 3-zone Top Header Bar:
+/// - Left: `gh-starry` + optional `@username`
+/// - Center: live status / sync / toast message
+/// - Right: responsively abbreviated GitHub API Rate Limit
+pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
+    let mut left_spans = vec![Span::styled(" gh-starry", theme::header_title())];
+    let mut left_len = " gh-starry".len();
+    if let Some(login) = &state.viewer_login {
+        let user_text = format!(" · @{login}");
+        left_len = left_len.saturating_add(user_text.chars().count());
+        left_spans.push(Span::styled(user_text, theme::header_user()));
+    }
+
+    let (rl_text, rl_style) = format_rate_limit(state.rate_limit.as_ref(), area.width);
+    let right_display = format!("{rl_text} ");
+    let right_len = u16::try_from(right_display.chars().count()).unwrap_or(u16::MAX);
+    let left_w = u16::try_from(left_len)
+        .unwrap_or(u16::MAX)
+        .min(area.width.saturating_sub(right_len));
+
+    let zones = Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([
+            Constraint::Length(left_w),
+            Constraint::Min(0),
+            Constraint::Length(right_len),
+        ])
+        .split(area);
+
+    frame.render_widget(Paragraph::new(Line::from(left_spans)), zones[0]);
+
+    let center_span = if state.mutation_in_flight {
+        Span::styled("[Saving...]", theme::loading_style())
+    } else if let Some(toast) = &state.toast {
+        let style = match toast.kind {
+            ToastKind::Info => theme::loading_style(),
+            ToastKind::Success => theme::success_style(),
+            ToastKind::Error => theme::error_style(),
+        };
+        Span::styled(format!("[{}]", toast.message), style)
+    } else {
+        match &state.sync_status {
+            SyncStatus::Idle => Span::raw(""),
+            SyncStatus::Loading => Span::styled("[Syncing...]", theme::loading_style()),
+            SyncStatus::Error(msg) => Span::styled(format!("[Error: {msg}]"), theme::error_style()),
+        }
+    };
+    frame.render_widget(
+        Paragraph::new(Line::from(center_span)).alignment(Alignment::Center),
+        zones[1],
+    );
+
+    frame.render_widget(
+        Paragraph::new(Line::from(Span::styled(right_display, rl_style)))
+            .alignment(Alignment::Right),
+        zones[2],
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    use super::*;
+    use crate::app::Toast;
+
+    fn sample_rl(remaining: u32, limit: u32) -> RateLimit {
+        RateLimit {
+            limit,
+            remaining,
+            reset_at: "2026-12-21T12:00:00Z".to_owned(),
+        }
+    }
+
+    #[test]
+    fn format_rate_limit_abbreviates_responsively() {
+        let rl = sample_rl(4980, 5000);
+        assert_eq!(format_rate_limit(Some(&rl), 120).0, "Rate Limit: 4980/5000");
+        assert_eq!(format_rate_limit(Some(&rl), 80).0, "RL: 4980/5000");
+        assert_eq!(format_rate_limit(Some(&rl), 60).0, "4980/5k");
+    }
+
+    #[test]
+    fn format_rate_limit_handles_exhausted_and_none() {
+        let exhausted = sample_rl(0, 5000);
+        assert!(
+            format_rate_limit(Some(&exhausted), 120)
+                .0
+                .contains("EXHAUSTED")
+        );
+        assert!(format_rate_limit(Some(&exhausted), 60).0.contains("0/5000"));
+        assert_eq!(format_rate_limit(None, 120).0, "Rate Limit: --");
+        assert_eq!(format_rate_limit(None, 60).0, "RL: --");
+    }
+
+    #[test]
+    fn header_renders_three_zones_without_clipping_at_narrow_width() {
+        let mut state = AppState::new();
+        state.viewer_login = Some("octocat".to_owned());
+        state.rate_limit = Some(sample_rl(4950, 5000));
+        state.toast = Some(Toast::success("Synced 42 repositories successfully"));
+
+        let backend = TestBackend::new(60, 1);
+        let mut terminal = Terminal::new(backend).expect("test backend");
+        terminal
+            .draw(|f| render(f, f.area(), &state))
+            .expect("draw header");
+
+        let line: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(ratatui::buffer::Cell::symbol)
+            .collect();
+        assert!(line.contains("gh-starry"));
+        assert!(line.contains("@octocat"));
+        assert!(line.contains("4950/5k"));
+    }
+}

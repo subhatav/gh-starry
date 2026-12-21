@@ -1,7 +1,9 @@
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, Gauge, List, ListItem, ListState, Paragraph};
+use ratatui::widgets::{
+    Block, BorderType, Borders, Clear, Gauge, List, ListItem, ListState, Paragraph, Wrap,
+};
 
 use crate::app::{AppState, ModalState, TriState};
 use crate::domain::SortMode;
@@ -67,6 +69,7 @@ pub fn render(frame: &mut Frame, state: &AppState) {
                 Block::default()
                     .title(" Confirm Delete ")
                     .borders(Borders::ALL)
+                    .border_type(BorderType::Rounded)
                     .border_style(theme::error_style()),
             );
             frame.render_widget(widget, area);
@@ -92,6 +95,7 @@ pub fn render(frame: &mut Frame, state: &AppState) {
             let outer = Block::default()
                 .title(title)
                 .borders(Borders::ALL)
+                .border_type(BorderType::Rounded)
                 .border_style(theme::modal_border());
             frame.render_widget(outer, area);
 
@@ -139,6 +143,7 @@ pub fn render(frame: &mut Frame, state: &AppState) {
                 Block::default()
                     .title(" Sort Star List ")
                     .borders(Borders::ALL)
+                    .border_type(BorderType::Rounded)
                     .border_style(theme::modal_border()),
                 area,
             );
@@ -207,6 +212,7 @@ pub fn render(frame: &mut Frame, state: &AppState) {
                 Block::default()
                     .title(" Confirm Push Order ")
                     .borders(Borders::ALL)
+                    .border_type(BorderType::Rounded)
                     .border_style(theme::modal_border()),
             );
             frame.render_widget(widget, area);
@@ -223,6 +229,7 @@ pub fn render(frame: &mut Frame, state: &AppState) {
                 Block::default()
                     .title(format!(" Pushing [{}] ", progress.list_name))
                     .borders(Borders::ALL)
+                    .border_type(BorderType::Rounded)
                     .border_style(theme::loading_style()),
                 area,
             );
@@ -267,6 +274,7 @@ pub fn render(frame: &mut Frame, state: &AppState) {
                 Block::default()
                     .title(" Unsaved Order Changes ")
                     .borders(Borders::ALL)
+                    .border_type(BorderType::Rounded)
                     .border_style(theme::error_style()),
             );
             frame.render_widget(widget, area);
@@ -307,6 +315,7 @@ pub fn render(frame: &mut Frame, state: &AppState) {
                 Block::default()
                     .title(" Export Star Lists ")
                     .borders(Borders::ALL)
+                    .border_type(BorderType::Rounded)
                     .border_style(theme::modal_border()),
             );
             frame.render_widget(widget, area);
@@ -379,17 +388,23 @@ pub fn render(frame: &mut Frame, state: &AppState) {
                 Block::default()
                     .title(title)
                     .borders(Borders::ALL)
+                    .border_type(BorderType::Rounded)
                     .border_style(theme::modal_border()),
             );
             frame.render_widget(widget, area);
         }
+        ModalState::RepoDetail { scroll } => {
+            render_repo_detail(frame, state, *scroll);
+        }
         ModalState::Help => {
-            let area = centered_rect(66, 21, frame.area());
+            let area = centered_rect(68, 23, frame.area());
             frame.render_widget(Clear, area);
             let lines = vec![
                 Line::from(Span::styled("Navigation", theme::modal_border())),
                 Line::from("  j/k, Up/Down    Move selection"),
                 Line::from("  Tab, h/l        Switch focus between Lists & Repos"),
+                Line::from("  [ / ]           Shrink / widen left sidebar split"),
+                Line::from("  Enter / i       Open Repo Detail modal (scrollable)"),
                 Line::from("  /               Fuzzy filter (name, desc, topics, lang)"),
                 Line::from("  Esc             Clear filter or multi-select"),
                 Line::from(""),
@@ -414,6 +429,7 @@ pub fn render(frame: &mut Frame, state: &AppState) {
                 Block::default()
                     .title(" gh-starry Help (? or Esc to close) ")
                     .borders(Borders::ALL)
+                    .border_type(BorderType::Rounded)
                     .border_style(theme::modal_border()),
             );
             frame.render_widget(widget, area);
@@ -452,6 +468,7 @@ fn render_text_input_modal(
         Block::default()
             .title(title)
             .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
             .border_style(theme::modal_border()),
     );
     frame.render_widget(widget, area);
@@ -463,4 +480,131 @@ fn centered_rect(width: u16, height: u16, area: Rect) -> Rect {
     let x = area.x + area.width.saturating_sub(w) / 2;
     let y = area.y + area.height.saturating_sub(h) / 2;
     Rect::new(x, y, w, h)
+}
+
+fn render_repo_detail(frame: &mut Frame, state: &AppState, scroll: u16) {
+    let Some(repo) = state.selected_repository() else {
+        return;
+    };
+
+    let area = centered_rect(76, 20, frame.area());
+    frame.render_widget(Clear, area);
+
+    let desc = repo
+        .description
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .unwrap_or("No description.");
+    let lang = repo.primary_language.as_deref().unwrap_or("Unknown");
+    let topics = if repo.topics.is_empty() {
+        "None".to_owned()
+    } else {
+        repo.topics.join(", ")
+    };
+    let list_names = state.list_names_for_repo(repo);
+    let memberships = if list_names.is_empty() {
+        "Uncategorized".to_owned()
+    } else {
+        list_names
+            .iter()
+            .map(|name| format!("[{name}]"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+
+    let lines = vec![
+        Line::from(Span::styled(&repo.name_with_owner, theme::header_title())),
+        Line::from(""),
+        Line::from(Span::styled("Description:", theme::muted())),
+        Line::from(desc),
+        Line::from(""),
+        Line::from(vec![
+            Span::styled("Language: ", theme::muted()),
+            Span::raw(lang),
+            Span::styled("   Stars: ", theme::muted()),
+            Span::raw(repo.stargazer_count.to_string()),
+        ]),
+        Line::from(vec![
+            Span::styled("Lists: ", theme::muted()),
+            Span::raw(memberships),
+        ]),
+        Line::from(vec![
+            Span::styled("Topics: ", theme::muted()),
+            Span::raw(topics),
+        ]),
+        Line::from(vec![
+            Span::styled("URL: ", theme::muted()),
+            Span::styled(&repo.url, theme::key_hint()),
+        ]),
+        Line::from(""),
+        Line::from(vec![
+            Span::styled("[j/k] ", theme::key_hint()),
+            Span::raw("Scroll   "),
+            Span::styled("[Esc/q/Enter/i] ", theme::key_hint()),
+            Span::raw("Close"),
+        ]),
+    ];
+
+    let widget = Paragraph::new(lines)
+        .block(
+            Block::default()
+                .title(" Repository Details ")
+                .borders(Borders::ALL)
+                .border_type(BorderType::Rounded)
+                .border_style(theme::modal_border()),
+        )
+        .wrap(Wrap { trim: true })
+        .scroll((scroll, 0));
+    frame.render_widget(widget, area);
+}
+
+#[cfg(test)]
+mod tests {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    use super::*;
+    use crate::domain::{Repository, StarList};
+
+    #[test]
+    fn repo_detail_modal_renders_all_metadata_fields() {
+        let mut state = AppState::new();
+        state.lists.push(StarList {
+            id: "L1".to_owned(),
+            name: "Rust".to_owned(),
+            description: None,
+            repo_ids: vec!["R1".to_owned()],
+        });
+        state.repos.push(Repository {
+            id: "R1".to_owned(),
+            name_with_owner: "ratatui/ratatui".to_owned(),
+            description: Some("A Rust crate for cooking up terminal user interfaces.".to_owned()),
+            url: "https://github.com/ratatui/ratatui".to_owned(),
+            stargazer_count: 12345,
+            primary_language: Some("Rust".to_owned()),
+            topics: vec!["tui".to_owned(), "terminal".to_owned()],
+            updated_at: "2026-12-21T00:00:00Z".to_owned(),
+            starred_at: "2026-12-20T00:00:00Z".to_owned(),
+            list_ids: vec!["L1".to_owned()],
+        });
+        state.modal = ModalState::RepoDetail { scroll: 0 };
+
+        let backend = TestBackend::new(90, 26);
+        let mut terminal = Terminal::new(backend).expect("test backend");
+        terminal.draw(|f| render(f, &state)).expect("draw");
+        let text: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(ratatui::buffer::Cell::symbol)
+            .collect();
+
+        assert!(text.contains("Repository Details"));
+        assert!(text.contains("ratatui/ratatui"));
+        assert!(text.contains("12345"));
+        assert!(text.contains("[Rust]"));
+        assert!(text.contains("tui, terminal"));
+        assert!(text.contains("https://github.com/ratatui/ratatui"));
+    }
 }
