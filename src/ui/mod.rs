@@ -36,6 +36,20 @@ pub fn compute_sidebar_width(total_width: u16, pct: u16) -> u16 {
     u16::try_from(clamped).unwrap_or(min_allowed)
 }
 
+/// Computes `(lists_page_size, repos_page_size)` from the terminal height using
+/// the exact root layout geometry (1 header row + 6 bottom rows + 4 Views rows +
+/// pane borders and table header), clamped to at least 1 row each.
+#[must_use]
+pub fn compute_pane_page_sizes(terminal_height: u16) -> (usize, usize) {
+    let workspace_height = terminal_height.saturating_sub(7);
+    let lists_inner = workspace_height.saturating_sub(4).saturating_sub(2);
+    let repos_inner = workspace_height.saturating_sub(2).saturating_sub(1);
+    (
+        usize::from(lists_inner).max(1),
+        usize::from(repos_inner).max(1),
+    )
+}
+
 /// Renders the root TUI layout:
 /// - `< 60x16` guard: centered "Terminal too small" message
 /// - Top Header Bar (1 row)

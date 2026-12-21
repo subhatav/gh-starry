@@ -6,7 +6,7 @@ use serde::de::DeserializeOwned;
 use serde_json::json;
 use thiserror::Error;
 
-use crate::domain::{RateLimit, Repository, StarList, SyncSnapshot};
+use crate::domain::{RateLimit, Repository, StarList, SyncPhase, SyncProgress, SyncSnapshot};
 use crate::github::queries::{
     CREATE_USER_LIST_MUTATION, CreateUserListData, DELETE_USER_LIST_MUTATION, DeleteUserListData,
     FETCH_LIST_ITEMS_QUERY, FETCH_STARRED_REPOS_QUERY, FETCH_USER_LISTS_QUERY,
@@ -116,8 +116,45 @@ impl GitHubClient {
     ///
     /// Returns [`GitHubError`] on network, HTTP, or GraphQL failures.
     pub async fn fetch_all(&self) -> Result<SyncSnapshot, GitHubError> {
-        let (lists, lists_rate_limit, viewer_login) = self.fetch_all_lists().await?;
-        let (mut repos, repos_rate_limit) = self.fetch_all_starred_repos().await?;
+        self.fetch_all_with_progress(|_| {}).await
+    }
+
+    /// Fetches all Star Lists and starred repositories while reporting incremental
+    /// [`SyncProgress`] updates after each GraphQL page completes.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GitHubError`] on network, HTTP, or GraphQL failures.
+    pub async fn fetch_all_with_progress<F>(
+        &self,
+        mut on_progress: F,
+    ) -> Result<SyncSnapshot, GitHubError>
+    where
+        F: FnMut(SyncProgress) + Send,
+    {
+        on_progress(SyncProgress {
+            phase: SyncPhase::FetchingLists,
+            lists_loaded: 0,
+            lists_total: None,
+            repos_loaded: 0,
+            repos_total: None,
+        });
+
+        let (lists, lists_rate_limit, viewer_login) =
+            self.fetch_all_lists(&mut on_progress).await?;
+        let lists_count = lists.len();
+
+        on_progress(SyncProgress {
+            phase: SyncPhase::FetchingRepos,
+            lists_loaded: lists_count,
+            lists_total: Some(lists_count),
+            repos_loaded: 0,
+            repos_total: None,
+        });
+
+        let (mut repos, repos_rate_limit) = self
+            .fetch_all_starred_repos(lists_count, &mut on_progress)
+            .await?;
         attach_list_memberships(&lists, &mut repos);
         let rate_limit = repos_rate_limit.or(lists_rate_limit).unwrap_or(RateLimit {
             remaining: 0,
@@ -132,9 +169,13 @@ impl GitHubClient {
         })
     }
 
-    async fn fetch_all_lists(
+    async fn fetch_all_lists<F>(
         &self,
-    ) -> Result<(Vec<StarList>, Option<RateLimit>, Option<String>), GitHubError> {
+        on_progress: &mut F,
+    ) -> Result<(Vec<StarList>, Option<RateLimit>, Option<String>), GitHubError>
+    where
+        F: FnMut(SyncProgress) + Send,
+    {
         let mut lists = Vec::new();
         let mut cursor: Option<String> = None;
         let mut latest_rate_limit: Option<RateLimit>;
@@ -175,6 +216,14 @@ impl GitHubClient {
                     repo_ids,
                 });
             }
+
+            on_progress(SyncProgress {
+                phase: SyncPhase::FetchingLists,
+                lists_loaded: lists.len(),
+                lists_total: None,
+                repos_loaded: 0,
+                repos_total: None,
+            });
 
             if data.viewer.lists.page_info.has_next_page {
                 cursor = data.viewer.lists.page_info.end_cursor;
@@ -224,9 +273,14 @@ impl GitHubClient {
         Ok((repo_ids, latest_rate_limit))
     }
 
-    async fn fetch_all_starred_repos(
+    async fn fetch_all_starred_repos<F>(
         &self,
-    ) -> Result<(Vec<Repository>, Option<RateLimit>), GitHubError> {
+        lists_count: usize,
+        on_progress: &mut F,
+    ) -> Result<(Vec<Repository>, Option<RateLimit>), GitHubError>
+    where
+        F: FnMut(SyncProgress) + Send,
+    {
         let mut repos = Vec::new();
         let mut cursor: Option<String> = None;
         let mut latest_rate_limit: Option<RateLimit>;
@@ -261,6 +315,14 @@ impl GitHubClient {
                     list_ids: Vec::new(),
                 });
             }
+
+            on_progress(SyncProgress {
+                phase: SyncPhase::FetchingRepos,
+                lists_loaded: lists_count,
+                lists_total: Some(lists_count),
+                repos_loaded: repos.len(),
+                repos_total: None,
+            });
 
             if data.viewer.starred_repositories.page_info.has_next_page {
                 cursor = data.viewer.starred_repositories.page_info.end_cursor;

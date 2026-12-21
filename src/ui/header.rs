@@ -77,6 +77,13 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
 
     let center_span = if state.mutation_in_flight {
         Span::styled("[Saving...]", theme::loading_style())
+    } else if state.sync_status == SyncStatus::Loading {
+        let spinner = state.spinner_glyph();
+        let summary = state.sync_progress.as_ref().map_or_else(
+            || "Syncing...".to_owned(),
+            crate::domain::SyncProgress::format_summary,
+        );
+        Span::styled(format!("{spinner} {summary}"), theme::loading_style())
     } else if let Some(toast) = &state.toast {
         let style = match toast.kind {
             ToastKind::Info => theme::loading_style(),
@@ -86,8 +93,7 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
         Span::styled(format!("[{}]", toast.message), style)
     } else {
         match &state.sync_status {
-            SyncStatus::Idle => Span::raw(""),
-            SyncStatus::Loading => Span::styled("[Syncing...]", theme::loading_style()),
+            SyncStatus::Idle | SyncStatus::Loading => Span::raw(""),
             SyncStatus::Error(msg) => Span::styled(format!("[Error: {msg}]"), theme::error_style()),
         }
     };
@@ -163,5 +169,36 @@ mod tests {
         assert!(line.contains("gh-starry"));
         assert!(line.contains("@octocat"));
         assert!(line.contains("4950/5k"));
+    }
+
+    #[test]
+    fn renders_animated_spinner_and_live_sync_progress() {
+        let mut state = AppState::new();
+        state.sync_status = SyncStatus::Loading;
+        state.spinner_frame = 2;
+        state.sync_progress = Some(crate::domain::SyncProgress {
+            phase: crate::domain::SyncPhase::FetchingRepos,
+            lists_loaded: 4,
+            lists_total: Some(12),
+            repos_loaded: 140,
+            repos_total: None,
+        });
+
+        let backend = TestBackend::new(100, 1);
+        let mut terminal = Terminal::new(backend).expect("test backend");
+        terminal
+            .draw(|f| render(f, f.area(), &state))
+            .expect("draw header");
+
+        let line: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(ratatui::buffer::Cell::symbol)
+            .collect();
+        assert!(line.contains('⠹'));
+        assert!(line.contains("Star Lists: 4/12"));
+        assert!(line.contains("Starred repos: 140 loaded"));
     }
 }

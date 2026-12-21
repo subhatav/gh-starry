@@ -3,7 +3,7 @@ use crate::app::state::{
     AppState, ListCheckbox, ModalState, PaneFocus, PushProgress, SidebarEntry, SyncStatus, Toast,
     TriState,
 };
-use crate::domain::{SortMode, plan_minimal_reorder, sort_repo_ids, swap_adjacent};
+use crate::domain::{SortMode, SyncProgress, plan_minimal_reorder, sort_repo_ids, swap_adjacent};
 use crate::export::{
     ExportFormat, ExportRepo, ExportScope, ExportSection, default_export_path, export_json,
     export_markdown,
@@ -18,6 +18,26 @@ pub const DEFAULT_PUSH_PACING_MS: u64 = 250;
 #[allow(clippy::too_many_lines)]
 pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
     match action {
+        Action::Tick => {
+            if state.sync_status == SyncStatus::Loading {
+                state.spinner_frame = state.spinner_frame.wrapping_add(1);
+            }
+            Vec::new()
+        }
+        Action::SyncProgress(progress) => {
+            if state.sync_status == SyncStatus::Loading {
+                state.sync_progress = Some(progress);
+            }
+            Vec::new()
+        }
+        Action::ViewportResized {
+            lists_page_size,
+            repos_page_size,
+        } => {
+            state.lists_page_size = lists_page_size.max(1);
+            state.repos_page_size = repos_page_size.max(1);
+            Vec::new()
+        }
         Action::SyncSucceeded(snapshot) => {
             if let Some(login) = snapshot.viewer_login {
                 state.viewer_login = Some(login);
@@ -26,11 +46,14 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
             state.repos = snapshot.repos;
             state.rate_limit = Some(snapshot.rate_limit);
             state.sync_status = SyncStatus::Idle;
+            state.sync_progress = None;
+            state.has_synced_once = true;
             state.clamp_selections();
             Vec::new()
         }
         Action::SyncFailed(message) => {
             state.sync_status = SyncStatus::Error(message);
+            state.sync_progress = None;
             Vec::new()
         }
         Action::ListCreated(new_list) => {
@@ -336,6 +359,48 @@ fn handle_normal_action(state: &mut AppState, action: &Action) -> Vec<Effect> {
             }
             Vec::new()
         }
+        Action::PageDown => {
+            match state.focus {
+                PaneFocus::Lists => {
+                    let max_idx = state.sidebar_entries().len().saturating_sub(1);
+                    let step = state.lists_page_size.max(1);
+                    let next = state.selected_sidebar.saturating_add(step).min(max_idx);
+                    if next != state.selected_sidebar {
+                        state.selected_sidebar = next;
+                        state.selected_repo = 0;
+                        state.selected_repo_ids.clear();
+                        state.filter_query.clear();
+                        state.filter_editing = false;
+                    }
+                }
+                PaneFocus::Repos => {
+                    let max_idx = state.visible_repos().len().saturating_sub(1);
+                    let step = state.repos_page_size.max(1);
+                    state.selected_repo = state.selected_repo.saturating_add(step).min(max_idx);
+                }
+            }
+            Vec::new()
+        }
+        Action::PageUp => {
+            match state.focus {
+                PaneFocus::Lists => {
+                    let step = state.lists_page_size.max(1);
+                    let prev = state.selected_sidebar.saturating_sub(step);
+                    if prev != state.selected_sidebar {
+                        state.selected_sidebar = prev;
+                        state.selected_repo = 0;
+                        state.selected_repo_ids.clear();
+                        state.filter_query.clear();
+                        state.filter_editing = false;
+                    }
+                }
+                PaneFocus::Repos => {
+                    let step = state.repos_page_size.max(1);
+                    state.selected_repo = state.selected_repo.saturating_sub(step);
+                }
+            }
+            Vec::new()
+        }
         Action::FocusLists => {
             state.focus = PaneFocus::Lists;
             Vec::new()
@@ -376,6 +441,7 @@ fn handle_normal_action(state: &mut AppState, action: &Action) -> Vec<Effect> {
                 return Vec::new();
             }
             state.sync_status = SyncStatus::Loading;
+            state.sync_progress = Some(SyncProgress::default());
             vec![Effect::FetchAll]
         }
         Action::ToggleMultiSelect => {
@@ -1568,5 +1634,98 @@ mod tests {
 
         let _ = update(&mut state, Action::ModalCancel);
         assert_eq!(state.modal, ModalState::None);
+    }
+
+    #[test]
+    fn tick_and_sync_progress_update_spinner_and_live_counts() {
+        let mut state = AppState::new();
+        // Idle -> Tick does not advance spinner
+        let _ = update(&mut state, Action::Tick);
+        assert_eq!(state.spinner_frame, 0);
+
+        let _ = update(&mut state, Action::Refresh);
+        assert_eq!(state.sync_status, SyncStatus::Loading);
+        assert!(state.sync_progress.is_some());
+
+        let _ = update(&mut state, Action::Tick);
+        assert_eq!(state.spinner_frame, 1);
+
+        let progress = SyncProgress {
+            phase: crate::domain::SyncPhase::FetchingRepos,
+            lists_loaded: 2,
+            lists_total: Some(2),
+            repos_loaded: 100,
+            repos_total: None,
+        };
+        let _ = update(&mut state, Action::SyncProgress(progress.clone()));
+        assert_eq!(state.sync_progress, Some(progress));
+
+        let _ = update(&mut state, Action::SyncSucceeded(sample_snapshot()));
+        assert!(state.has_synced_once);
+        assert_eq!(state.sync_progress, None);
+        assert_eq!(state.sync_status, SyncStatus::Idle);
+    }
+
+    #[test]
+    fn page_down_and_page_up_jump_and_clamp_in_both_panes() {
+        let mut state = AppState::new();
+        for i in 0..10 {
+            state.lists.push(StarList {
+                id: format!("L{i}"),
+                name: format!("List {i}"),
+                description: None,
+                repo_ids: Vec::new(),
+            });
+        }
+        for i in 0..25 {
+            state.repos.push(Repository {
+                id: format!("R{i}"),
+                name_with_owner: format!("org/repo-{i}"),
+                description: None,
+                stargazer_count: 10,
+                primary_language: None,
+                updated_at: "2026-12-20T00:00:00Z".to_owned(),
+                starred_at: "2026-12-20T00:00:00Z".to_owned(),
+                url: format!("https://github.com/org/repo-{i}"),
+                topics: Vec::new(),
+                list_ids: Vec::new(),
+            });
+        }
+
+        let _ = update(
+            &mut state,
+            Action::ViewportResized {
+                lists_page_size: 4,
+                repos_page_size: 10,
+            },
+        );
+
+        // Lists pane: 2 Views + 10 Lists = 12 entries (indices 0..=11)
+        state.focus = PaneFocus::Lists;
+        let _ = update(&mut state, Action::PageDown);
+        assert_eq!(state.selected_sidebar, 4);
+        let _ = update(&mut state, Action::PageDown);
+        assert_eq!(state.selected_sidebar, 8);
+        let _ = update(&mut state, Action::PageDown);
+        assert_eq!(state.selected_sidebar, 11); // clamped
+        let _ = update(&mut state, Action::PageUp);
+        assert_eq!(state.selected_sidebar, 7);
+        let _ = update(&mut state, Action::PageUp);
+        let _ = update(&mut state, Action::PageUp);
+        assert_eq!(state.selected_sidebar, 0); // clamped
+
+        // Repos pane: 25 repos (indices 0..=24)
+        state.focus = PaneFocus::Repos;
+        let _ = update(&mut state, Action::PageDown);
+        assert_eq!(state.selected_repo, 10);
+        let _ = update(&mut state, Action::PageDown);
+        assert_eq!(state.selected_repo, 20);
+        let _ = update(&mut state, Action::PageDown);
+        assert_eq!(state.selected_repo, 24); // clamped
+        let _ = update(&mut state, Action::PageUp);
+        assert_eq!(state.selected_repo, 14);
+        let _ = update(&mut state, Action::PageUp);
+        let _ = update(&mut state, Action::PageUp);
+        assert_eq!(state.selected_repo, 0); // clamped
     }
 }
