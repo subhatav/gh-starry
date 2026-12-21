@@ -4,7 +4,7 @@ pub mod update;
 
 pub use action::{Action, Effect};
 pub use state::{
-    AppState, ListCheckbox, ModalState, PaneFocus, SidebarEntry, SyncStatus, Toast, ToastKind,
-    TriState,
+    AppState, ListCheckbox, ModalState, PaneFocus, PushProgress, SidebarEntry, SyncStatus, Toast,
+    ToastKind, TriState,
 };
 pub use update::update;

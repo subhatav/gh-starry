@@ -1,4 +1,5 @@
-use crate::domain::{StarList, SyncSnapshot};
+use crate::app::state::PushProgress;
+use crate::domain::{RateLimit, StarList, SyncSnapshot};
 
 /// User and asynchronous system actions processed by the pure `update` function.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -17,6 +18,12 @@ pub enum Action {
     OpenRenameListModal,
     OpenDeleteListModal,
     OpenManageListsModal,
+    OpenSortPicker,
+    ReverseOrder,
+    MoveRepoDown,
+    MoveRepoUp,
+    UndoOrder,
+    OpenPushConfirm,
     ModalChar(char),
     ModalBackspace,
     ModalMoveDown,
@@ -31,6 +38,15 @@ pub enum Action {
         updated: Vec<(String, Vec<String>)>,
         error: Option<String>,
     },
+    PushProgressUpdate(PushProgress),
+    PushCompleted {
+        list_id: String,
+        moved: usize,
+        total: usize,
+        refreshed_repo_ids: Option<Vec<String>>,
+        rate_limit: Option<RateLimit>,
+        error: Option<String>,
+    },
     MutationFailed(String),
     Quit,
 }
@@ -39,8 +55,24 @@ pub enum Action {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Effect {
     FetchAll,
-    CreateList { name: String },
-    RenameList { list_id: String, name: String },
-    DeleteList { list_id: String },
-    UpdateRepoMemberships { updates: Vec<(String, Vec<String>)> },
+    CreateList {
+        name: String,
+    },
+    RenameList {
+        list_id: String,
+        name: String,
+    },
+    DeleteList {
+        list_id: String,
+    },
+    UpdateRepoMemberships {
+        updates: Vec<(String, Vec<String>)>,
+    },
+    PushListOrder {
+        list_id: String,
+        list_name: String,
+        /// `(repo_id, name_with_owner, other_list_ids_without_target)`
+        moves: Vec<(String, String, Vec<String>)>,
+        delay_ms: u64,
+    },
 }

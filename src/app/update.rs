@@ -1,7 +1,13 @@
 use crate::app::action::{Action, Effect};
 use crate::app::state::{
-    AppState, ListCheckbox, ModalState, PaneFocus, SidebarEntry, SyncStatus, Toast, TriState,
+    AppState, ListCheckbox, ModalState, PaneFocus, PushProgress, SidebarEntry, SyncStatus, Toast,
+    TriState,
 };
+use crate::domain::{SortMode, plan_minimal_reorder, sort_repo_ids, swap_adjacent};
+
+/// Conservative default pacing delay (ms) between sequential `updateUserListsForItem` calls,
+/// empirically validated above the `100ms` deterministic floor in Feature 001's spike.
+pub const DEFAULT_PUSH_PACING_MS: u64 = 250;
 
 /// Pure Elm-style state transition: `(AppState, Action) -> (mutated AppState, Vec<Effect>)`.
 #[must_use]
@@ -44,6 +50,7 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
                 .find(|l| l.id == deleted_id)
                 .map_or_else(|| "list".to_owned(), |l| l.name.clone());
             state.lists.retain(|l| l.id != deleted_id);
+            state.staged_orders.remove(&deleted_id);
             for repo in &mut state.repos {
                 repo.list_ids.retain(|id| id != &deleted_id);
             }
@@ -56,6 +63,8 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
         Action::BatchMembershipsCompleted { updated, error } => {
             let count = updated.len();
             apply_membership_updates(state, &updated);
+            // Clear staged orders for lists whose membership changed so order never goes stale.
+            state.staged_orders.clear();
             state.mutation_in_flight = false;
             if let Some(err_msg) = error {
                 state.toast = Some(Toast::error(format!(
@@ -68,6 +77,41 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
                 )));
             }
             state.clamp_selections();
+            Vec::new()
+        }
+        Action::PushProgressUpdate(progress) => {
+            state.modal = ModalState::PushInProgress(progress);
+            Vec::new()
+        }
+        Action::PushCompleted {
+            list_id,
+            moved,
+            total,
+            refreshed_repo_ids,
+            rate_limit,
+            error,
+        } => {
+            if let Some(rl) = rate_limit {
+                state.rate_limit = Some(rl);
+            }
+            if let Some(fresh_ids) = refreshed_repo_ids {
+                if let Some(list) = state.lists.iter_mut().find(|l| l.id == list_id) {
+                    list.repo_ids = fresh_ids;
+                }
+                state.staged_orders.remove(&list_id);
+            }
+            state.modal = ModalState::None;
+            state.mutation_in_flight = false;
+            state.clamp_selections();
+            if let Some(err_msg) = error {
+                state.toast = Some(Toast::error(format!(
+                    "Moved {moved}/{total} repos before error: {err_msg}"
+                )));
+            } else {
+                state.toast = Some(Toast::success(format!(
+                    "Pushed new order ({moved} repo(s) moved)"
+                )));
+            }
             Vec::new()
         }
         Action::MutationFailed(message) => {
@@ -84,18 +128,27 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
             Vec::new()
         }
         Action::ModalMoveDown => {
-            if let ModalState::ManageLists {
-                entries, selected, ..
-            } = &mut state.modal
-            {
-                let max_idx = entries.len().saturating_sub(1);
-                *selected = (*selected + 1).min(max_idx);
+            match &mut state.modal {
+                ModalState::ManageLists {
+                    entries, selected, ..
+                } => {
+                    let max_idx = entries.len().saturating_sub(1);
+                    *selected = (*selected + 1).min(max_idx);
+                }
+                ModalState::SortPicker { selected } => {
+                    let max_idx = SortMode::ALL.len().saturating_sub(1);
+                    *selected = (*selected + 1).min(max_idx);
+                }
+                _ => {}
             }
             Vec::new()
         }
         Action::ModalMoveUp => {
-            if let ModalState::ManageLists { selected, .. } = &mut state.modal {
-                *selected = selected.saturating_sub(1);
+            match &mut state.modal {
+                ModalState::ManageLists { selected, .. } | ModalState::SortPicker { selected } => {
+                    *selected = selected.saturating_sub(1);
+                }
+                _ => {}
             }
             Vec::new()
         }
@@ -257,8 +310,42 @@ fn handle_normal_action(state: &mut AppState, action: &Action) -> Vec<Effect> {
             open_manage_lists_modal(state);
             Vec::new()
         }
+        Action::OpenSortPicker => {
+            if state.active_user_list().is_none() {
+                state.toast = Some(Toast::info("Select a user Star List to sort and reorder."));
+                return Vec::new();
+            }
+            state.modal = ModalState::SortPicker { selected: 0 };
+            Vec::new()
+        }
+        Action::ReverseOrder => {
+            reverse_active_list_order(state);
+            Vec::new()
+        }
+        Action::MoveRepoDown => {
+            move_selected_repo(state, true);
+            Vec::new()
+        }
+        Action::MoveRepoUp => {
+            move_selected_repo(state, false);
+            Vec::new()
+        }
+        Action::UndoOrder => {
+            undo_active_list_order(state);
+            Vec::new()
+        }
+        Action::OpenPushConfirm => {
+            open_push_confirm_modal(state);
+            Vec::new()
+        }
         Action::Quit => {
-            state.should_quit = true;
+            if state.has_dirty_orders() {
+                state.modal = ModalState::ConfirmQuit {
+                    dirty_count: state.staged_orders.len(),
+                };
+            } else {
+                state.should_quit = true;
+            }
             Vec::new()
         }
         _ => Vec::new(),
@@ -368,6 +455,7 @@ fn handle_modal_backspace(state: &mut AppState) {
     }
 }
 
+#[allow(clippy::too_many_lines)]
 fn handle_modal_confirm(state: &mut AppState) -> Vec<Effect> {
     match std::mem::take(&mut state.modal) {
         ModalState::None => Vec::new(),
@@ -434,7 +522,160 @@ fn handle_modal_confirm(state: &mut AppState) -> Vec<Effect> {
             )));
             vec![Effect::UpdateRepoMemberships { updates }]
         }
+        ModalState::SortPicker { selected } => {
+            if let Some(&mode) = SortMode::ALL.get(selected) {
+                apply_sort_to_active_list(state, mode);
+            }
+            Vec::new()
+        }
+        ModalState::ConfirmPush {
+            list_id,
+            list_name,
+            moves,
+            ..
+        } => {
+            let total = moves.len();
+            let push_moves: Vec<(String, String, Vec<String>)> = moves
+                .into_iter()
+                .map(|repo_id| {
+                    let (name, other_lists) =
+                        state.repos.iter().find(|r| r.id == repo_id).map_or_else(
+                            || (repo_id.clone(), Vec::new()),
+                            |r| {
+                                let others = r
+                                    .list_ids
+                                    .iter()
+                                    .filter(|id| **id != list_id)
+                                    .cloned()
+                                    .collect();
+                                (r.name_with_owner.clone(), others)
+                            },
+                        );
+                    (repo_id, name, other_lists)
+                })
+                .collect();
+            let first_repo = push_moves
+                .first()
+                .map_or_else(String::new, |(_, name, _)| name.clone());
+            state.mutation_in_flight = true;
+            state.modal = ModalState::PushInProgress(PushProgress {
+                list_id: list_id.clone(),
+                list_name: list_name.clone(),
+                completed: 0,
+                total,
+                current_repo: first_repo,
+            });
+            vec![Effect::PushListOrder {
+                list_id,
+                list_name,
+                moves: push_moves,
+                delay_ms: DEFAULT_PUSH_PACING_MS,
+            }]
+        }
+        ModalState::PushInProgress(progress) => {
+            state.modal = ModalState::PushInProgress(progress);
+            Vec::new()
+        }
+        ModalState::ConfirmQuit { .. } => {
+            state.should_quit = true;
+            Vec::new()
+        }
     }
+}
+
+fn set_staged_order(
+    state: &mut AppState,
+    list_id: &str,
+    synced: &[String],
+    new_order: Vec<String>,
+) {
+    if new_order == synced {
+        state.staged_orders.remove(list_id);
+    } else {
+        state.staged_orders.insert(list_id.to_owned(), new_order);
+    }
+}
+
+fn apply_sort_to_active_list(state: &mut AppState, mode: SortMode) {
+    let Some(list) = state.active_user_list().cloned() else {
+        return;
+    };
+    let current = state.effective_list_order(&list).to_vec();
+    let sorted = sort_repo_ids(&current, &state.repos, mode);
+    set_staged_order(state, &list.id, &list.repo_ids, sorted);
+    state.selected_repo = 0;
+    state.toast = Some(Toast::info(format!("Sorted by {}", mode.label())));
+}
+
+fn reverse_active_list_order(state: &mut AppState) {
+    let Some(list) = state.active_user_list().cloned() else {
+        state.toast = Some(Toast::info("Select a user Star List to reverse order."));
+        return;
+    };
+    let mut order = state.effective_list_order(&list).to_vec();
+    if order.len() < 2 {
+        return;
+    }
+    order.reverse();
+    set_staged_order(state, &list.id, &list.repo_ids, order);
+    state.selected_repo = 0;
+}
+
+fn move_selected_repo(state: &mut AppState, move_down: bool) {
+    if state.focus != PaneFocus::Repos {
+        return;
+    }
+    let Some(list) = state.active_user_list().cloned() else {
+        state.toast = Some(Toast::info("Only user Star Lists can be reordered."));
+        return;
+    };
+    let mut order = state.effective_list_order(&list).to_vec();
+    if let Some(new_idx) = swap_adjacent(&mut order, state.selected_repo, move_down) {
+        set_staged_order(state, &list.id, &list.repo_ids, order);
+        state.selected_repo = new_idx;
+    }
+}
+
+fn undo_active_list_order(state: &mut AppState) {
+    let Some(list) = state.active_user_list().cloned() else {
+        return;
+    };
+    if state.staged_orders.remove(&list.id).is_some() {
+        state.clamp_selections();
+        state.toast = Some(Toast::info(format!(
+            "Discarded unsaved order for \"{}\".",
+            list.name
+        )));
+    }
+}
+
+fn open_push_confirm_modal(state: &mut AppState) {
+    if state.mutation_in_flight {
+        state.toast = Some(Toast::info("Mutation already in flight..."));
+        return;
+    }
+    let Some(list) = state.active_user_list().cloned() else {
+        state.toast = Some(Toast::info(
+            "Only user Star Lists can be pushed to GitHub.com.",
+        ));
+        return;
+    };
+    let Some(target) = state.staged_orders.get(&list.id) else {
+        state.toast = Some(Toast::info("List order is already synced with GitHub.com."));
+        return;
+    };
+    let plan = plan_minimal_reorder(&list.id, &list.repo_ids, target);
+    if plan.moves.is_empty() {
+        state.staged_orders.remove(&list.id);
+        state.toast = Some(Toast::info("List order is already synced with GitHub.com."));
+        return;
+    }
+    state.modal = ModalState::ConfirmPush {
+        list_id: plan.list_id,
+        list_name: list.name,
+        moves: plan.moves,
+        total_api_calls: plan.total_api_calls,
+    };
 }
 
 /// Computes minimal `(repo_id, final_list_ids)` updates for all target repositories,
@@ -751,5 +992,83 @@ mod tests {
         assert_eq!(update(&mut state, Action::Refresh), Vec::new());
         let _ = update(&mut state, Action::Quit);
         assert!(state.should_quit);
+    }
+
+    #[test]
+    fn manual_reorder_reverse_undo_and_dirty_quit_guard() {
+        let mut state = AppState::new();
+        let _ = update(&mut state, Action::SyncSucceeded(sample_snapshot()));
+        // Navigate to L1 (Rust TUI: ["R1", "R2"])
+        let _ = update(&mut state, Action::MoveDown);
+        let _ = update(&mut state, Action::MoveDown);
+        let _ = update(&mut state, Action::FocusRepos);
+
+        // Move R1 down -> ["R2", "R1"]
+        let _ = update(&mut state, Action::MoveRepoDown);
+        assert!(state.is_list_dirty("L1"));
+        assert_eq!(state.selected_repo, 1);
+
+        // Quit while dirty opens ConfirmQuit instead of quitting immediately
+        let _ = update(&mut state, Action::Quit);
+        assert!(!state.should_quit);
+        assert!(matches!(
+            state.modal,
+            ModalState::ConfirmQuit { dirty_count: 1 }
+        ));
+        let _ = update(&mut state, Action::ModalCancel);
+
+        // Undo clears dirty state
+        let _ = update(&mut state, Action::UndoOrder);
+        assert!(!state.is_list_dirty("L1"));
+
+        // Reverse twice auto-clears dirty state
+        let _ = update(&mut state, Action::ReverseOrder);
+        assert!(state.is_list_dirty("L1"));
+        let _ = update(&mut state, Action::ReverseOrder);
+        assert!(!state.is_list_dirty("L1"));
+    }
+
+    #[test]
+    fn push_confirm_and_mid_push_failure_reconcile_cleanly() {
+        let mut state = AppState::new();
+        let _ = update(&mut state, Action::SyncSucceeded(sample_snapshot()));
+        let _ = update(&mut state, Action::MoveDown);
+        let _ = update(&mut state, Action::MoveDown); // L1: ["R1", "R2"]
+        let _ = update(&mut state, Action::ReverseOrder); // staged: ["R2", "R1"]
+
+        let _ = update(&mut state, Action::OpenPushConfirm);
+        assert!(matches!(
+            state.modal,
+            ModalState::ConfirmPush {
+                total_api_calls: 2,
+                ..
+            }
+        ));
+
+        let effects = update(&mut state, Action::ModalConfirm);
+        assert_eq!(effects.len(), 1);
+        assert!(state.mutation_in_flight);
+        assert!(matches!(state.modal, ModalState::PushInProgress(_)));
+
+        let _ = update(
+            &mut state,
+            Action::PushCompleted {
+                list_id: "L1".to_owned(),
+                moved: 0,
+                total: 1,
+                refreshed_repo_ids: Some(vec!["R1".to_owned(), "R2".to_owned()]),
+                rate_limit: None,
+                error: Some("network error".to_owned()),
+            },
+        );
+        assert!(!state.mutation_in_flight);
+        assert!(!state.is_list_dirty("L1"));
+        assert_eq!(state.modal, ModalState::None);
+        assert!(
+            state
+                .toast
+                .as_ref()
+                .is_some_and(|t| t.kind == ToastKind::Error)
+        );
     }
 }

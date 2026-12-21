@@ -96,6 +96,16 @@ pub struct ListCheckbox {
     pub state: TriState,
 }
 
+/// Live progress snapshot while pushing a reordered Star List to GitHub.com.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PushProgress {
+    pub list_id: String,
+    pub list_name: String,
+    pub completed: usize,
+    pub total: usize,
+    pub current_repo: String,
+}
+
 /// Active modal overlay in `AppState`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum ModalState {
@@ -121,6 +131,19 @@ pub enum ModalState {
         entries: Vec<ListCheckbox>,
         selected: usize,
     },
+    SortPicker {
+        selected: usize,
+    },
+    ConfirmPush {
+        list_id: String,
+        list_name: String,
+        moves: Vec<String>,
+        total_api_calls: usize,
+    },
+    PushInProgress(PushProgress),
+    ConfirmQuit {
+        dirty_count: usize,
+    },
 }
 
 /// Complete in-memory TUI application state.
@@ -133,6 +156,7 @@ pub struct AppState {
     pub selected_sidebar: usize,
     pub selected_repo: usize,
     pub selected_repo_ids: HashSet<String>,
+    pub staged_orders: HashMap<String, Vec<String>>,
     pub sync_status: SyncStatus,
     pub modal: ModalState,
     pub toast: Option<Toast>,
@@ -202,7 +226,11 @@ impl AppState {
                     .iter()
                     .map(|repo| (repo.id.as_str(), repo))
                     .collect();
-                list.repo_ids
+                let order = self
+                    .staged_orders
+                    .get(&list.id)
+                    .map_or(list.repo_ids.as_slice(), Vec::as_slice);
+                order
                     .iter()
                     .filter_map(|id| by_id.get(id.as_str()).copied())
                     .collect()
@@ -229,6 +257,35 @@ impl AppState {
                     .map(|list| list.name.as_str())
             })
             .collect()
+    }
+
+    /// Returns true if the given Star List has an unpushed staged order.
+    #[must_use]
+    pub fn is_list_dirty(&self, list_id: &str) -> bool {
+        self.staged_orders.contains_key(list_id)
+    }
+
+    /// Returns true if any Star List has an unpushed staged order.
+    #[must_use]
+    pub fn has_dirty_orders(&self) -> bool {
+        !self.staged_orders.is_empty()
+    }
+
+    /// Returns the currently active user Star List (if a user list is selected in the sidebar).
+    #[must_use]
+    pub fn active_user_list(&self) -> Option<&StarList> {
+        match self.active_sidebar_entry() {
+            SidebarEntry::List(idx) => self.lists.get(idx),
+            SidebarEntry::AllStars | SidebarEntry::Uncategorized => None,
+        }
+    }
+
+    /// Returns the active order (staged if dirty, else synced) for a given `StarList`.
+    #[must_use]
+    pub fn effective_list_order<'a>(&'a self, list: &'a StarList) -> &'a [String] {
+        self.staged_orders
+            .get(&list.id)
+            .map_or(list.repo_ids.as_slice(), Vec::as_slice)
     }
 
     /// Clamps `selected_sidebar` and `selected_repo` to valid bounds.
