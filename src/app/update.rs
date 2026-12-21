@@ -30,11 +30,17 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
             Vec::new()
         }
         Action::ViewportResized {
+            terminal_width,
+            terminal_height,
             lists_page_size,
             repos_page_size,
         } => {
+            state.terminal_width = terminal_width;
+            state.terminal_height = terminal_height;
             state.lists_page_size = lists_page_size.max(1);
             state.repos_page_size = repos_page_size.max(1);
+            let (min_pct, max_pct) = crate::ui::effective_sidebar_pct_bounds(state.terminal_width);
+            state.sidebar_width_pct = state.sidebar_width_pct.clamp(min_pct, max_pct);
             Vec::new()
         }
         Action::SyncSucceeded(snapshot) => {
@@ -337,6 +343,30 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
             Vec::new()
         }
         Action::ModalConfirm => handle_modal_confirm(state),
+        Action::ResizeModalGrow => {
+            if matches!(state.modal, ModalState::RepoDetail { .. }) {
+                state.detail_modal_size_pct = state
+                    .detail_modal_size_pct
+                    .saturating_add(crate::app::state::DETAIL_MODAL_STEP_PCT)
+                    .min(crate::app::state::MAX_DETAIL_MODAL_PCT);
+            }
+            Vec::new()
+        }
+        Action::ResizeModalShrink => {
+            if matches!(state.modal, ModalState::RepoDetail { .. }) {
+                state.detail_modal_size_pct = state
+                    .detail_modal_size_pct
+                    .saturating_sub(crate::app::state::DETAIL_MODAL_STEP_PCT)
+                    .max(crate::app::state::MIN_DETAIL_MODAL_PCT);
+            }
+            Vec::new()
+        }
+        Action::ResizeModalReset => {
+            if matches!(state.modal, ModalState::RepoDetail { .. }) {
+                state.detail_modal_size_pct = crate::app::state::DEFAULT_DETAIL_MODAL_PCT;
+            }
+            Vec::new()
+        }
         other => {
             if state.modal != ModalState::None {
                 return Vec::new();
@@ -445,17 +475,21 @@ fn handle_normal_action(state: &mut AppState, action: &Action) -> Vec<Effect> {
             Vec::new()
         }
         Action::ResizeSidebarShrink => {
+            let (min_pct, max_pct) = crate::ui::effective_sidebar_pct_bounds(state.terminal_width);
             state.sidebar_width_pct = state
                 .sidebar_width_pct
+                .clamp(min_pct, max_pct)
                 .saturating_sub(crate::app::state::SIDEBAR_RESIZE_STEP)
-                .max(crate::app::state::MIN_SIDEBAR_PCT);
+                .clamp(min_pct, max_pct);
             Vec::new()
         }
         Action::ResizeSidebarGrow => {
+            let (min_pct, max_pct) = crate::ui::effective_sidebar_pct_bounds(state.terminal_width);
             state.sidebar_width_pct = state
                 .sidebar_width_pct
+                .clamp(min_pct, max_pct)
                 .saturating_add(crate::app::state::SIDEBAR_RESIZE_STEP)
-                .min(crate::app::state::MAX_SIDEBAR_PCT);
+                .clamp(min_pct, max_pct);
             Vec::new()
         }
         Action::OpenRepoDetail => {
@@ -1314,7 +1348,60 @@ mod tests {
         for _ in 0..30 {
             let _ = update(&mut state, Action::ResizeSidebarGrow);
         }
-        assert_eq!(state.sidebar_width_pct, crate::app::state::MAX_SIDEBAR_PCT);
+        let (_, max_pct) = crate::ui::effective_sidebar_pct_bounds(state.terminal_width);
+        assert_eq!(state.sidebar_width_pct, max_pct);
+
+        // First shrink keypress immediately reduces visual width (no dead overshoot)
+        let max_w = crate::ui::compute_sidebar_width(state.terminal_width, state.sidebar_width_pct);
+        let _ = update(&mut state, Action::ResizeSidebarShrink);
+        let next_w =
+            crate::ui::compute_sidebar_width(state.terminal_width, state.sidebar_width_pct);
+        assert!(next_w < max_w);
+    }
+
+    #[test]
+    fn repo_detail_modal_proportional_resize_clamps_and_persists_in_session() {
+        let mut state = AppState::new();
+        let _ = update(&mut state, Action::SyncSucceeded(sample_snapshot()));
+        let _ = update(&mut state, Action::OpenRepoDetail);
+
+        assert_eq!(
+            state.detail_modal_size_pct,
+            crate::app::state::DEFAULT_DETAIL_MODAL_PCT
+        );
+        let _ = update(&mut state, Action::ResizeModalGrow);
+        assert_eq!(state.detail_modal_size_pct, 75);
+
+        for _ in 0..10 {
+            let _ = update(&mut state, Action::ResizeModalGrow);
+        }
+        assert_eq!(
+            state.detail_modal_size_pct,
+            crate::app::state::MAX_DETAIL_MODAL_PCT
+        );
+
+        // Close and reopen: session size persists
+        let _ = update(&mut state, Action::ModalCancel);
+        let _ = update(&mut state, Action::OpenRepoDetail);
+        assert_eq!(
+            state.detail_modal_size_pct,
+            crate::app::state::MAX_DETAIL_MODAL_PCT
+        );
+
+        // Reset restores default
+        let _ = update(&mut state, Action::ResizeModalReset);
+        assert_eq!(
+            state.detail_modal_size_pct,
+            crate::app::state::DEFAULT_DETAIL_MODAL_PCT
+        );
+
+        for _ in 0..10 {
+            let _ = update(&mut state, Action::ResizeModalShrink);
+        }
+        assert_eq!(
+            state.detail_modal_size_pct,
+            crate::app::state::MIN_DETAIL_MODAL_PCT
+        );
     }
 
     #[test]
@@ -1401,6 +1488,8 @@ mod tests {
         let _ = update(
             &mut state,
             Action::ViewportResized {
+                terminal_width: 120,
+                terminal_height: 40,
                 lists_page_size: 4,
                 repos_page_size: 10,
             },

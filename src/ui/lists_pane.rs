@@ -1,7 +1,7 @@
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::text::Line;
-use ratatui::widgets::{List, ListItem, ListState, Paragraph};
+use ratatui::widgets::{HighlightSpacing, List, ListItem, ListState, Paragraph};
 
 use crate::app::{AppState, PaneFocus, SidebarEntry};
 use crate::domain::{compute_pagination, format_page_indicator};
@@ -44,7 +44,8 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
     let views_widget = List::new(views_items)
         .block(theme::rounded_block(" Views ", sidebar_focused && in_views))
         .highlight_style(views_highlight)
-        .highlight_symbol("▸ ");
+        .highlight_symbol("▸ ")
+        .highlight_spacing(HighlightSpacing::Always);
     frame.render_stateful_widget(views_widget, chunks[0], &mut views_state);
 
     let lists_title = format!(" Lists ({}) ", state.lists.len());
@@ -106,7 +107,8 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
     let lists_widget = List::new(list_items)
         .block(lists_block)
         .highlight_style(lists_highlight)
-        .highlight_symbol("▸ ");
+        .highlight_symbol("▸ ")
+        .highlight_spacing(HighlightSpacing::Always);
     frame.render_stateful_widget(lists_widget, chunks[1], &mut lists_state);
 }
 
@@ -196,5 +198,52 @@ mod tests {
             .expect("draw tall");
         let text_tall = buffer_text(&terminal_tall);
         assert!(text_tall.contains("Page 1/2 · 1-8 of 12"));
+    }
+
+    #[test]
+    fn sidebar_alignment_remains_stable_across_focus_changes() {
+        let mut state = AppState::new();
+        state.lists.push(StarList {
+            id: "L1".to_owned(),
+            name: "Rust".to_owned(),
+            description: None,
+            repo_ids: Vec::new(),
+        });
+
+        let row_col = |s: &AppState, needle: &str| -> usize {
+            let backend = TestBackend::new(32, 10);
+            let mut terminal = Terminal::new(backend).expect("test backend");
+            terminal.draw(|f| render(f, f.area(), s)).expect("draw");
+            let buf = terminal.backend().buffer();
+            for y in 0..buf.area.height {
+                let row: String = (0..buf.area.width).map(|x| buf[(x, y)].symbol()).collect();
+                if let Some(pos) = row.find(needle) {
+                    return row[..pos].chars().count();
+                }
+            }
+            0
+        };
+
+        // Views focused
+        state.focus = PaneFocus::Lists;
+        state.selected_sidebar = 0;
+        let views_col_in_views = row_col(&state, "All Stars");
+        let list_col_in_views = row_col(&state, "Rust (0)");
+
+        // Lists focused
+        state.selected_sidebar = 2;
+        let views_col_in_lists = row_col(&state, "All Stars");
+        let list_col_in_lists = row_col(&state, "Rust (0)");
+
+        // Repos focused
+        state.focus = PaneFocus::Repos;
+        let views_col_in_repos = row_col(&state, "All Stars");
+        let list_col_in_repos = row_col(&state, "Rust (0)");
+
+        assert!(views_col_in_views > 0);
+        assert_eq!(views_col_in_views, views_col_in_lists);
+        assert_eq!(views_col_in_views, views_col_in_repos);
+        assert_eq!(list_col_in_views, list_col_in_lists);
+        assert_eq!(list_col_in_views, list_col_in_repos);
     }
 }

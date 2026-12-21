@@ -93,6 +93,9 @@ fn map_key_to_action(key: KeyEvent, state: &AppState) -> Option<Action> {
             KeyCode::Char('k') | KeyCode::Up => Some(Action::ModalMoveUp),
             KeyCode::PageDown => Some(Action::ModalPageDown),
             KeyCode::PageUp => Some(Action::ModalPageUp),
+            KeyCode::Char('+' | '=') => Some(Action::ResizeModalGrow),
+            KeyCode::Char('-') => Some(Action::ResizeModalShrink),
+            KeyCode::Char('0') => Some(Action::ResizeModalReset),
             KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q' | 'i') => Some(Action::ModalCancel),
             _ => None,
         },
@@ -382,6 +385,8 @@ async fn main() -> Result<()> {
         let _ = update(
             &mut state,
             Action::ViewportResized {
+                terminal_width: size.width,
+                terminal_height: size.height,
                 lists_page_size,
                 repos_page_size,
             },
@@ -441,11 +446,13 @@ async fn main() -> Result<()> {
                         dispatch_effects(effects, client.as_ref(), &tx);
                     }
                 }
-                Event::Resize(_cols, rows) => {
+                Event::Resize(cols, rows) => {
                     let (lists_page_size, repos_page_size) = ui::compute_pane_page_sizes(rows);
                     let effects = update(
                         &mut state,
                         Action::ViewportResized {
+                            terminal_width: cols,
+                            terminal_height: rows,
                             lists_page_size,
                             repos_page_size,
                         },
