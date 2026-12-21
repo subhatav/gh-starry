@@ -159,3 +159,67 @@ pub fn unsaved_ribbon_hint() -> Style {
         .fg(Color::Yellow)
         .add_modifier(Modifier::BOLD)
 }
+
+/// High-contrast Top Header Bar pill style for Selection Mode (`● N SELECTED`).
+#[must_use]
+pub fn selection_badge() -> Style {
+    Style::default()
+        .bg(Color::Cyan)
+        .fg(Color::Black)
+        .add_modifier(Modifier::BOLD)
+}
+
+/// High-contrast Top Header Bar pill style for Unsaved Order Mode (`● UNSAVED ORDER`).
+#[must_use]
+pub fn unsaved_badge() -> Style {
+    Style::default()
+        .bg(Color::Yellow)
+        .fg(Color::Black)
+        .add_modifier(Modifier::BOLD)
+}
+
+/// Returns the platform-appropriate reorder keybinding hint for the Bottom Ribbon.
+#[must_use]
+pub const fn format_reorder_ribbon_hint(is_macos: bool) -> &'static str {
+    if is_macos {
+        "[Opt+↑/↓] "
+    } else {
+        "[Alt+↑/↓] "
+    }
+}
+
+/// Returns the reorder keybinding hint for the current compile target.
+#[must_use]
+pub const fn reorder_ribbon_hint() -> &'static str {
+    format_reorder_ribbon_hint(cfg!(target_os = "macos"))
+}
+
+/// Returns the platform-appropriate reorder keybinding line for the Help modal.
+#[must_use]
+pub const fn format_reorder_help_hint(is_macos: bool) -> &'static str {
+    if is_macos {
+        "  Opt+Up / Opt+Dn Move repo up / down (staged)"
+    } else {
+        "  Alt+Up / Alt+Dn Move repo up / down (staged)"
+    }
+}
+
+/// Returns the reorder Help modal line for the current compile target.
+#[must_use]
+pub const fn reorder_help_hint() -> &'static str {
+    format_reorder_help_hint(cfg!(target_os = "macos"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn platform_reorder_hints_use_opt_on_macos_and_alt_elsewhere() {
+        assert_eq!(format_reorder_ribbon_hint(true), "[Opt+↑/↓] ");
+        assert_eq!(format_reorder_ribbon_hint(false), "[Alt+↑/↓] ");
+        assert!(format_reorder_help_hint(true).contains("Opt+Up / Opt+Dn"));
+        assert!(!format_reorder_help_hint(true).contains("Alt+"));
+        assert!(format_reorder_help_hint(false).contains("Alt+Up / Alt+Dn"));
+    }
+}

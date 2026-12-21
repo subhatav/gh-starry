@@ -48,7 +48,6 @@ fn install_panic_hook() {
     }));
 }
 
-#[allow(clippy::too_many_lines)]
 fn map_key_to_action(key: KeyEvent, state: &AppState) -> Option<Action> {
     if key.kind != KeyEventKind::Press {
         return None;
@@ -63,10 +62,29 @@ fn map_key_to_action(key: KeyEvent, state: &AppState) -> Option<Action> {
         other => other,
     };
 
-    match &state.modal {
-        ModalState::CreateList { .. }
-        | ModalState::RenameList { .. }
-        | ModalState::AccountAuth { .. } => match key.code {
+    if matches!(state.modal, ModalState::None) {
+        map_normal_key(key, normalized_code, state)
+    } else {
+        map_modal_key(key, normalized_code, &state.modal)
+    }
+}
+
+#[allow(clippy::too_many_lines)]
+fn map_modal_key(key: KeyEvent, normalized_code: KeyCode, modal: &ModalState) -> Option<Action> {
+    match modal {
+        ModalState::CreateList { .. } | ModalState::AccountAuth { .. } => match key.code {
+            KeyCode::Enter => Some(Action::ModalConfirm),
+            KeyCode::Esc => Some(Action::ModalCancel),
+            KeyCode::Backspace => Some(Action::ModalBackspace),
+            KeyCode::Char(ch) => Some(Action::ModalChar(ch)),
+            _ => None,
+        },
+        ModalState::EditList { focused_field, .. } => match key.code {
+            KeyCode::Tab | KeyCode::Down => Some(Action::ModalNextField),
+            KeyCode::BackTab | KeyCode::Up => Some(Action::ModalPrevField),
+            KeyCode::Char(' ') if *focused_field == gh_starry::app::EditListField::Privacy => {
+                Some(Action::ModalToggle)
+            }
             KeyCode::Enter => Some(Action::ModalConfirm),
             KeyCode::Esc => Some(Action::ModalCancel),
             KeyCode::Backspace => Some(Action::ModalBackspace),
@@ -87,26 +105,46 @@ fn map_key_to_action(key: KeyEvent, state: &AppState) -> Option<Action> {
             KeyCode::Esc | KeyCode::Char('q') => Some(Action::ModalCancel),
             _ => None,
         },
-        ModalState::PushInProgress(_) => None,
-        ModalState::RepoDetail { .. } => match normalized_code {
-            KeyCode::Char('j') | KeyCode::Down => Some(Action::ModalMoveDown),
-            KeyCode::Char('k') | KeyCode::Up => Some(Action::ModalMoveUp),
-            KeyCode::PageDown => Some(Action::ModalPageDown),
-            KeyCode::PageUp => Some(Action::ModalPageUp),
-            KeyCode::Char('+' | '=') => Some(Action::ResizeModalGrow),
-            KeyCode::Char('-') => Some(Action::ResizeModalShrink),
-            KeyCode::Char('0') => Some(Action::ResizeModalReset),
-            KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q' | 'i') => Some(Action::ModalCancel),
-            _ => None,
-        },
-        ModalState::Help { .. } => match normalized_code {
-            KeyCode::Char('j') | KeyCode::Down => Some(Action::ModalMoveDown),
-            KeyCode::Char('k') | KeyCode::Up => Some(Action::ModalMoveUp),
-            KeyCode::PageDown => Some(Action::ModalPageDown),
-            KeyCode::PageUp => Some(Action::ModalPageUp),
-            KeyCode::Esc | KeyCode::Char('?' | 'q') => Some(Action::ModalCancel),
-            _ => None,
-        },
+        ModalState::PushInProgress(_) | ModalState::None => None,
+        ModalState::RepoDetail { .. } => {
+            if key.modifiers.contains(KeyModifiers::CONTROL) {
+                return match normalized_code {
+                    KeyCode::Char('d') => Some(Action::ModalPageDown),
+                    KeyCode::Char('u') => Some(Action::ModalPageUp),
+                    _ => None,
+                };
+            }
+            match normalized_code {
+                KeyCode::Char('j') | KeyCode::Down => Some(Action::ModalMoveDown),
+                KeyCode::Char('k') | KeyCode::Up => Some(Action::ModalMoveUp),
+                KeyCode::PageDown => Some(Action::ModalPageDown),
+                KeyCode::PageUp => Some(Action::ModalPageUp),
+                KeyCode::Char('+' | '=') => Some(Action::ResizeModalGrow),
+                KeyCode::Char('-') => Some(Action::ResizeModalShrink),
+                KeyCode::Char('0') => Some(Action::ResizeModalReset),
+                KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q' | 'i') => {
+                    Some(Action::ModalCancel)
+                }
+                _ => None,
+            }
+        }
+        ModalState::Help { .. } => {
+            if key.modifiers.contains(KeyModifiers::CONTROL) {
+                return match normalized_code {
+                    KeyCode::Char('d') => Some(Action::ModalPageDown),
+                    KeyCode::Char('u') => Some(Action::ModalPageUp),
+                    _ => None,
+                };
+            }
+            match normalized_code {
+                KeyCode::Char('j') | KeyCode::Down => Some(Action::ModalMoveDown),
+                KeyCode::Char('k') | KeyCode::Up => Some(Action::ModalMoveUp),
+                KeyCode::PageDown => Some(Action::ModalPageDown),
+                KeyCode::PageUp => Some(Action::ModalPageUp),
+                KeyCode::Esc | KeyCode::Char('?' | 'q') => Some(Action::ModalCancel),
+                _ => None,
+            }
+        }
         ModalState::Export { .. } => match key.code {
             KeyCode::Tab | KeyCode::Left | KeyCode::Right => Some(Action::ExportToggleScope),
             KeyCode::Up | KeyCode::Down => Some(Action::ExportToggleFormat),
@@ -116,76 +154,90 @@ fn map_key_to_action(key: KeyEvent, state: &AppState) -> Option<Action> {
             KeyCode::Char(ch) => Some(Action::ModalChar(ch)),
             _ => None,
         },
-        ModalState::ManageLists { .. } => match normalized_code {
-            KeyCode::Char('j') | KeyCode::Down => Some(Action::ModalMoveDown),
-            KeyCode::Char('k') | KeyCode::Up => Some(Action::ModalMoveUp),
-            KeyCode::PageDown => Some(Action::ModalPageDown),
-            KeyCode::PageUp => Some(Action::ModalPageUp),
-            KeyCode::Char(' ') => Some(Action::ModalToggle),
-            KeyCode::Enter => Some(Action::ModalConfirm),
-            KeyCode::Esc | KeyCode::Char('q') => Some(Action::ModalCancel),
-            _ => None,
-        },
-        ModalState::None if state.filter_editing => match key.code {
+        ModalState::ManageLists { .. } => {
+            if key.modifiers.contains(KeyModifiers::CONTROL) {
+                return match normalized_code {
+                    KeyCode::Char('d') => Some(Action::ModalPageDown),
+                    KeyCode::Char('u') => Some(Action::ModalPageUp),
+                    _ => None,
+                };
+            }
+            match normalized_code {
+                KeyCode::Char('j') | KeyCode::Down => Some(Action::ModalMoveDown),
+                KeyCode::Char('k') | KeyCode::Up => Some(Action::ModalMoveUp),
+                KeyCode::PageDown => Some(Action::ModalPageDown),
+                KeyCode::PageUp => Some(Action::ModalPageUp),
+                KeyCode::Char(' ') => Some(Action::ModalToggle),
+                KeyCode::Enter => Some(Action::ModalConfirm),
+                KeyCode::Esc | KeyCode::Char('q') => Some(Action::ModalCancel),
+                _ => None,
+            }
+        }
+    }
+}
+
+fn map_normal_key(key: KeyEvent, normalized_code: KeyCode, state: &AppState) -> Option<Action> {
+    if state.filter_editing {
+        return match key.code {
             KeyCode::Enter => Some(Action::FilterConfirm),
             KeyCode::Esc => Some(Action::ClearFilter),
             KeyCode::Backspace => Some(Action::FilterBackspace),
             KeyCode::Char(ch) => Some(Action::FilterChar(ch)),
             _ => None,
-        },
-        ModalState::None => {
-            if key.modifiers.contains(KeyModifiers::ALT) {
-                return match key.code {
-                    KeyCode::Up => Some(Action::MoveRepoUp),
-                    KeyCode::Down => Some(Action::MoveRepoDown),
-                    _ => None,
-                };
-            }
-            match normalized_code {
-                KeyCode::Char('j') | KeyCode::Down => Some(Action::MoveDown),
-                KeyCode::Char('k') | KeyCode::Up => Some(Action::MoveUp),
-                KeyCode::PageDown => Some(Action::PageDown),
-                KeyCode::PageUp => Some(Action::PageUp),
-                KeyCode::Char('h') | KeyCode::Left => Some(Action::FocusLists),
-                KeyCode::Char('l') | KeyCode::Right => Some(Action::FocusRepos),
-                KeyCode::Tab => Some(Action::ToggleFocus),
-                KeyCode::Char('[') => Some(Action::ResizeSidebarShrink),
-                KeyCode::Char(']') => Some(Action::ResizeSidebarGrow),
-                KeyCode::Char('i') => Some(Action::OpenRepoDetail),
-                KeyCode::Enter if state.focus == PaneFocus::Repos => Some(Action::OpenRepoDetail),
-                KeyCode::Enter if state.focus == PaneFocus::Lists => Some(Action::FocusRepos),
-                KeyCode::Char(' ') => Some(Action::ToggleMultiSelect),
-                KeyCode::Esc => {
-                    if state.filter_query.is_empty() {
-                        Some(Action::ClearMultiSelect)
-                    } else {
-                        Some(Action::ClearFilter)
-                    }
-                }
-                KeyCode::Char('/') => Some(Action::StartFilter),
-                KeyCode::Char('e') => Some(Action::OpenExportModal),
-                KeyCode::Char('o') => Some(Action::OpenSelectedInBrowser),
-                KeyCode::Char('a') => Some(Action::OpenAccountModal),
-                KeyCode::Char('?') => Some(Action::ToggleHelp),
-                KeyCode::Char('n') if state.focus == PaneFocus::Lists => {
-                    Some(Action::OpenCreateListModal)
-                }
-                KeyCode::Char('c') if state.focus == PaneFocus::Lists => {
-                    Some(Action::OpenRenameListModal)
-                }
-                KeyCode::Char('d') if state.focus == PaneFocus::Lists => {
-                    Some(Action::OpenDeleteListModal)
-                }
-                KeyCode::Char('m') => Some(Action::OpenManageListsModal),
-                KeyCode::Char('s') => Some(Action::OpenSortPicker),
-                KeyCode::Char('v') => Some(Action::ReverseOrder),
-                KeyCode::Char('u') => Some(Action::UndoOrder),
-                KeyCode::Char('p') => Some(Action::OpenPushConfirm),
-                KeyCode::Char('r') => Some(Action::Refresh),
-                KeyCode::Char('q') => Some(Action::Quit),
-                _ => None,
+        };
+    }
+
+    if key.modifiers.contains(KeyModifiers::ALT) {
+        return match key.code {
+            KeyCode::Up => Some(Action::MoveRepoUp),
+            KeyCode::Down => Some(Action::MoveRepoDown),
+            _ => None,
+        };
+    }
+    if key.modifiers.contains(KeyModifiers::CONTROL) {
+        return match normalized_code {
+            KeyCode::Char('d') => Some(Action::PageDown),
+            KeyCode::Char('u') => Some(Action::PageUp),
+            _ => None,
+        };
+    }
+    match normalized_code {
+        KeyCode::Char('j') | KeyCode::Down => Some(Action::MoveDown),
+        KeyCode::Char('k') | KeyCode::Up => Some(Action::MoveUp),
+        KeyCode::PageDown => Some(Action::PageDown),
+        KeyCode::PageUp => Some(Action::PageUp),
+        KeyCode::Char('h') | KeyCode::Left => Some(Action::FocusLists),
+        KeyCode::Char('l') | KeyCode::Right => Some(Action::FocusRepos),
+        KeyCode::Tab => Some(Action::ToggleFocus),
+        KeyCode::Char('[') => Some(Action::ResizeSidebarShrink),
+        KeyCode::Char(']') => Some(Action::ResizeSidebarGrow),
+        KeyCode::Char('i') => Some(Action::OpenRepoDetail),
+        KeyCode::Enter if state.focus == PaneFocus::Repos => Some(Action::OpenRepoDetail),
+        KeyCode::Enter if state.focus == PaneFocus::Lists => Some(Action::FocusRepos),
+        KeyCode::Char(' ') => Some(Action::ToggleMultiSelect),
+        KeyCode::Esc => {
+            if state.filter_query.is_empty() {
+                Some(Action::ClearMultiSelect)
+            } else {
+                Some(Action::ClearFilter)
             }
         }
+        KeyCode::Char('/') => Some(Action::StartFilter),
+        KeyCode::Char('e') => Some(Action::OpenExportModal),
+        KeyCode::Char('o') => Some(Action::OpenSelectedInBrowser),
+        KeyCode::Char('a') => Some(Action::OpenAccountModal),
+        KeyCode::Char('?') => Some(Action::ToggleHelp),
+        KeyCode::Char('n') if state.focus == PaneFocus::Lists => Some(Action::OpenCreateListModal),
+        KeyCode::Char('c') if state.focus == PaneFocus::Lists => Some(Action::OpenEditListModal),
+        KeyCode::Char('d') if state.focus == PaneFocus::Lists => Some(Action::OpenDeleteListModal),
+        KeyCode::Char('m') => Some(Action::OpenManageListsModal),
+        KeyCode::Char('s') => Some(Action::OpenSortPicker),
+        KeyCode::Char('v') => Some(Action::ReverseOrder),
+        KeyCode::Char('u') => Some(Action::UndoOrder),
+        KeyCode::Char('p') => Some(Action::OpenPushConfirm),
+        KeyCode::Char('r') => Some(Action::Refresh),
+        KeyCode::Char('q') => Some(Action::Quit),
+        _ => None,
     }
 }
 
@@ -289,10 +341,18 @@ fn dispatch_github_effect(
                 let _ = tx_clone.send(RuntimeMsg::Action(action));
             });
         }
-        Effect::RenameList { list_id, name } => {
+        Effect::UpdateList {
+            list_id,
+            name,
+            description,
+            is_private,
+        } => {
             tokio::spawn(async move {
-                let action = match client_clone.update_user_list(&list_id, &name).await {
-                    Ok(list) => Action::ListRenamed(list),
+                let action = match client_clone
+                    .update_user_list(&list_id, &name, description.as_deref(), is_private)
+                    .await
+                {
+                    Ok(list) => Action::ListUpdated(list),
                     Err(err) => Action::MutationFailed(err.to_string()),
                 };
                 let _ = tx_clone.send(RuntimeMsg::Action(action));
@@ -506,7 +566,7 @@ mod tests {
             ('h', 'H', Action::FocusLists),
             ('l', 'L', Action::FocusRepos),
             ('n', 'N', Action::OpenCreateListModal),
-            ('c', 'C', Action::OpenRenameListModal),
+            ('c', 'C', Action::OpenEditListModal),
             ('d', 'D', Action::OpenDeleteListModal),
             ('r', 'R', Action::Refresh),
             ('s', 'S', Action::OpenSortPicker),
@@ -580,8 +640,39 @@ mod tests {
             Some(Action::ModalPageDown)
         );
         assert_eq!(
+            map_key_to_action(
+                KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL),
+                &state
+            ),
+            Some(Action::ModalPageDown)
+        );
+        assert_eq!(
+            map_key_to_action(
+                KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL),
+                &state
+            ),
+            Some(Action::ModalPageUp)
+        );
+        assert_eq!(
             map_key_to_action(key(KeyCode::PageUp), &state),
             Some(Action::ModalPageUp)
+        );
+
+        // Main view Ctrl+d / Ctrl+u universal pagination
+        let normal = AppState::new();
+        assert_eq!(
+            map_key_to_action(
+                KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL),
+                &normal
+            ),
+            Some(Action::PageDown)
+        );
+        assert_eq!(
+            map_key_to_action(
+                KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL),
+                &normal
+            ),
+            Some(Action::PageUp)
         );
         assert_eq!(
             map_key_to_action(key(KeyCode::Char('Q')), &state),

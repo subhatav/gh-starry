@@ -156,18 +156,22 @@ pub fn render(frame: &mut Frame, state: &AppState) {
             name,
             validation_error.as_deref(),
         ),
-        ModalState::RenameList {
+        ModalState::EditList {
             original_name,
             name,
+            description,
+            is_private,
+            focused_field,
             validation_error,
             ..
         } => {
-            let prompt = format!("Rename \"{original_name}\" to:");
-            render_text_input_modal(
+            render_edit_list_modal(
                 frame,
-                " Rename Star List ",
-                &prompt,
+                original_name,
                 name,
+                description,
+                *is_private,
+                *focused_field,
                 validation_error.as_deref(),
             );
         }
@@ -598,7 +602,7 @@ fn render_help_modal(frame: &mut Frame, scroll: u16) {
     let lines = vec![
         Line::from(Span::styled("Navigation", theme::modal_border())),
         Line::from("  j/k, Up/Down    Move selection (case-insensitive)"),
-        Line::from("  PgUp / PgDn     Jump up / down one visible page"),
+        Line::from("  PgUp / PgDn, Ctrl+u / Ctrl+d  Jump up / down one visible page"),
         Line::from("  Tab, h/l        Switch focus between Lists & Repos"),
         Line::from("  [ / ]           Shrink / widen left sidebar split"),
         Line::from("  Enter / i       Open Repo Detail modal (scrollable)"),
@@ -606,7 +610,7 @@ fn render_help_modal(frame: &mut Frame, scroll: u16) {
         Line::from("  Esc             Clear filter or multi-select"),
         Line::from(""),
         Line::from(Span::styled("Organizing Star Lists", theme::modal_border())),
-        Line::from("  n / c / d       Create / Rename / Delete Star List (Lists pane)"),
+        Line::from("  n / c / d       Create / Edit / Delete Star List (Lists pane)"),
         Line::from("  Space           Toggle multi-select on repos (Repos pane)"),
         Line::from("  m               Manage Lists modal (single or batch)"),
         Line::from(""),
@@ -615,7 +619,7 @@ fn render_help_modal(frame: &mut Frame, scroll: u16) {
             theme::modal_border(),
         )),
         Line::from("  s / v           Sort Picker / Reverse list order (staged)"),
-        Line::from("  Alt+Up / Alt+Dn Move repo up / down (staged)"),
+        Line::from(theme::reorder_help_hint()),
         Line::from("  u / p           Undo staged order / Push order to GitHub.com"),
         Line::from(""),
         Line::from(Span::styled("Account & Utilities", theme::modal_border())),
@@ -646,6 +650,107 @@ fn render_help_modal(frame: &mut Frame, scroll: u16) {
                 .border_type(BorderType::Rounded)
                 .border_style(theme::modal_border()),
         );
+    frame.render_widget(widget, dims.rect);
+}
+
+fn render_edit_list_modal(
+    frame: &mut Frame,
+    original_name: &str,
+    name: &str,
+    description: &str,
+    is_private: bool,
+    focused_field: crate::app::EditListField,
+    validation_error: Option<&str>,
+) {
+    let title = " Edit Star List ";
+    let name_focused = focused_field == crate::app::EditListField::Name;
+    let desc_focused = focused_field == crate::app::EditListField::Description;
+    let privacy_focused = focused_field == crate::app::EditListField::Privacy;
+
+    let mut lines = vec![
+        Line::from(Span::styled(
+            format!("Editing \"{original_name}\""),
+            theme::muted(),
+        )),
+        Line::from(""),
+        Line::from(vec![
+            Span::styled(
+                if name_focused {
+                    "> Name:        "
+                } else {
+                    "  Name:        "
+                },
+                if name_focused {
+                    theme::key_hint()
+                } else {
+                    theme::section_label()
+                },
+            ),
+            Span::raw(name),
+            Span::styled(if name_focused { "_" } else { "" }, theme::key_hint()),
+        ]),
+        Line::from(vec![
+            Span::styled(
+                if desc_focused {
+                    "> Description: "
+                } else {
+                    "  Description: "
+                },
+                if desc_focused {
+                    theme::key_hint()
+                } else {
+                    theme::section_label()
+                },
+            ),
+            Span::raw(description),
+            Span::styled(if desc_focused { "_" } else { "" }, theme::key_hint()),
+        ]),
+        Line::from(vec![
+            Span::styled(
+                if privacy_focused {
+                    "> Visibility:  "
+                } else {
+                    "  Visibility:  "
+                },
+                if privacy_focused {
+                    theme::key_hint()
+                } else {
+                    theme::section_label()
+                },
+            ),
+            Span::styled(
+                if is_private {
+                    "[x] Private"
+                } else {
+                    "[ ] Public"
+                },
+                if privacy_focused {
+                    theme::highlight_focused()
+                } else {
+                    theme::header_user()
+                },
+            ),
+        ]),
+        Line::from(""),
+    ];
+
+    if let Some(err) = validation_error {
+        lines.push(Line::from(Span::styled(err, theme::error_style())));
+    }
+    lines.push(Line::from(Span::styled(
+        "Tab/↑↓: Field · Space: Toggle Privacy · Enter: Save · Esc: Cancel",
+        theme::muted(),
+    )));
+
+    let dims = compute_paragraph_modal_dims(title, &lines, frame.area());
+    frame.render_widget(Clear, dims.rect);
+    let widget = Paragraph::new(lines).wrap(Wrap { trim: true }).block(
+        Block::default()
+            .title(title)
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .border_style(theme::modal_border()),
+    );
     frame.render_widget(widget, dims.rect);
 }
 
@@ -889,6 +994,7 @@ mod tests {
             id: "L1".to_owned(),
             name: "Rust".to_owned(),
             description: None,
+            is_private: false,
             repo_ids: vec!["R1".to_owned()],
         });
         state.repos.push(Repository {

@@ -75,30 +75,50 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
 
     frame.render_widget(Paragraph::new(Line::from(left_spans)), zones[0]);
 
-    let center_span = if state.mutation_in_flight {
-        Span::styled("[Saving...]", theme::loading_style())
+    let center_line = if state.mutation_in_flight {
+        Line::from(Span::styled("[Saving...]", theme::loading_style()))
     } else if state.sync_status == SyncStatus::Loading && state.has_synced_once {
         let spinner = state.spinner_glyph();
         let summary = state.sync_progress.as_ref().map_or_else(
             || "Syncing...".to_owned(),
             crate::domain::SyncProgress::format_summary,
         );
-        Span::styled(format!("{spinner} {summary}"), theme::loading_style())
+        Line::from(Span::styled(
+            format!("{spinner} {summary}"),
+            theme::loading_style(),
+        ))
     } else if let Some(toast) = &state.toast {
         let style = match toast.kind {
             ToastKind::Info => theme::loading_style(),
             ToastKind::Success => theme::success_style(),
             ToastKind::Error => theme::error_style(),
         };
-        Span::styled(format!("[{}]", toast.message), style)
+        Line::from(Span::styled(format!("[{}]", toast.message), style))
+    } else if let SyncStatus::Error(msg) = &state.sync_status {
+        Line::from(Span::styled(
+            format!("[Error: {msg}]"),
+            theme::error_style(),
+        ))
     } else {
-        match &state.sync_status {
-            SyncStatus::Idle | SyncStatus::Loading => Span::raw(""),
-            SyncStatus::Error(msg) => Span::styled(format!("[Error: {msg}]"), theme::error_style()),
+        let selected_count = state.selected_repo_ids.len();
+        let is_dirty = state.active_list_is_dirty();
+        let mut spans = Vec::new();
+        if selected_count > 0 {
+            spans.push(Span::styled(
+                format!(" ● {selected_count} SELECTED "),
+                theme::selection_badge(),
+            ));
         }
+        if is_dirty {
+            if !spans.is_empty() {
+                spans.push(Span::raw(" "));
+            }
+            spans.push(Span::styled(" ● UNSAVED ORDER ", theme::unsaved_badge()));
+        }
+        Line::from(spans)
     };
     frame.render_widget(
-        Paragraph::new(Line::from(center_span)).alignment(Alignment::Center),
+        Paragraph::new(center_line).alignment(Alignment::Center),
         zones[1],
     );
 
@@ -215,5 +235,64 @@ mod tests {
         assert!(line.contains('⠹'));
         assert!(line.contains("Star Lists: 4/12"));
         assert!(line.contains("Starred repos: 140 loaded"));
+    }
+
+    #[test]
+    fn header_renders_mode_badges_for_selection_and_unsaved_order() {
+        let mut state = AppState {
+            viewer_login: Some("octocat".to_owned()),
+            rate_limit: Some(sample_rl(4900, 5000)),
+            ..Default::default()
+        };
+        state.lists.push(crate::domain::StarList {
+            id: "L1".to_owned(),
+            name: "Rust".to_owned(),
+            description: None,
+            is_private: false,
+            repo_ids: vec!["R1".to_owned(), "R2".to_owned()],
+        });
+        state.selected_sidebar = 2;
+
+        // Idle: no badges
+        let backend = TestBackend::new(100, 1);
+        let mut terminal = Terminal::new(backend).expect("test backend");
+        terminal
+            .draw(|f| render(f, f.area(), &state))
+            .expect("draw idle");
+        let idle: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(ratatui::buffer::Cell::symbol)
+            .collect();
+        assert!(!idle.contains("SELECTED"));
+        assert!(!idle.contains("UNSAVED ORDER"));
+
+        // Both Selection and Unsaved Order active
+        state.selected_repo_ids.insert("R1".to_owned());
+        state.selected_repo_ids.insert("R2".to_owned());
+        state
+            .staged_orders
+            .insert("L1".to_owned(), vec!["R2".to_owned(), "R1".to_owned()]);
+        terminal
+            .draw(|f| render(f, f.area(), &state))
+            .expect("draw both");
+        let both: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(ratatui::buffer::Cell::symbol)
+            .collect();
+        assert!(both.contains("● 2 SELECTED"));
+        assert!(both.contains("● UNSAVED ORDER"));
+
+        // Narrow 80-col terminal renders without panic
+        let narrow_backend = TestBackend::new(80, 1);
+        let mut narrow_term = Terminal::new(narrow_backend).expect("narrow backend");
+        narrow_term
+            .draw(|f| render(f, f.area(), &state))
+            .expect("draw narrow");
     }
 }
