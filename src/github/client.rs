@@ -263,7 +263,7 @@ impl GitHubClient {
             .await?;
         let updated = data
             .update_user_lists_for_item
-            .map_or_default(|payload| payload.user_lists.into_iter().map(|l| l.id).collect());
+            .map_or_default(|payload| payload.lists.into_iter().map(|l| l.id).collect());
         Ok(updated)
     }
 }

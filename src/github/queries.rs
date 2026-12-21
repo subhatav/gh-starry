@@ -99,7 +99,7 @@ mutation UpdateUserListsForItem($itemId: ID!, $listIds: [ID!]!) {
         id
       }
     }
-    userLists {
+    lists {
       id
       name
     }
@@ -243,7 +243,7 @@ pub struct UpdateUserListsData {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateUserListsPayloadDto {
-    pub user_lists: Vec<UpdatedListRefDto>,
+    pub lists: Vec<UpdatedListRefDto>,
 }
 
 #[derive(Debug, Deserialize)]
