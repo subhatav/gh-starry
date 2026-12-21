@@ -41,3 +41,54 @@ pub struct SyncSnapshot {
     pub repos: Vec<Repository>,
     pub rate_limit: RateLimit,
 }
+
+/// Current stage of an active GitHub sync or manual refresh.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SyncPhase {
+    #[default]
+    Connecting,
+    FetchingLists,
+    FetchingRepos,
+}
+
+/// Incremental progress snapshot emitted during initial sync and manual refresh.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SyncProgress {
+    pub phase: SyncPhase,
+    pub lists_loaded: usize,
+    pub lists_total: Option<usize>,
+    pub repos_loaded: usize,
+    pub repos_total: Option<usize>,
+}
+
+impl SyncProgress {
+    /// Formats a concise, human-readable progress summary for the header and loading state.
+    #[must_use]
+    pub fn format_summary(&self) -> String {
+        match self.phase {
+            SyncPhase::Connecting => "Connecting to GitHub...".to_owned(),
+            SyncPhase::FetchingLists => {
+                let lists_part = match self.lists_total {
+                    Some(total) => format!("Syncing Star Lists... {}/{total}", self.lists_loaded),
+                    None => format!("Syncing Star Lists... {} loaded", self.lists_loaded),
+                };
+                if self.repos_loaded > 0 {
+                    format!("{lists_part} | Starred repos: {} loaded", self.repos_loaded)
+                } else {
+                    lists_part
+                }
+            }
+            SyncPhase::FetchingRepos => {
+                let lists_part = match self.lists_total {
+                    Some(total) => format!("Star Lists: {}/{total}", self.lists_loaded),
+                    None => format!("Star Lists: {}", self.lists_loaded),
+                };
+                let repos_part = match self.repos_total {
+                    Some(total) => format!("Starred repos: {}/{total}", self.repos_loaded),
+                    None => format!("Starred repos: {} loaded", self.repos_loaded),
+                };
+                format!("{lists_part} | {repos_part}")
+            }
+        }
+    }
+}
