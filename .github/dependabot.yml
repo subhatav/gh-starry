@@ -20,6 +20,8 @@ updates:
       interval: "weekly"
     labels:
       - "deps"
+    ignore:
+      - dependency-name: "dtolnay/rust-toolchain"
     groups:
       actions:
         patterns:
