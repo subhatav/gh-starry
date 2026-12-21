@@ -81,10 +81,13 @@ pub fn render(frame: &mut Frame, state: &AppState) {
         ])
         .split(vertical[1]);
 
+    let visible_repos = state.visible_repos();
+    let selected_repo = visible_repos.get(state.selected_repo).copied();
+
     header::render(frame, vertical[0], state);
     lists_pane::render(frame, horizontal[0], state);
-    repos_pane::render(frame, horizontal[1], state);
-    detail_pane::render(frame, vertical[2], state);
+    repos_pane::render(frame, horizontal[1], state, &visible_repos);
+    detail_pane::render(frame, vertical[2], state, selected_repo);
     modal::render(frame, state);
 }
 
