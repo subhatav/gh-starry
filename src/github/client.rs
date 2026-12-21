@@ -1,0 +1,361 @@
+use std::collections::HashMap;
+
+use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION, CONTENT_TYPE, USER_AGENT};
+use serde::de::DeserializeOwned;
+use serde::Serialize;
+use serde_json::json;
+use thiserror::Error;
+
+use crate::domain::{RateLimit, Repository, StarList, SyncSnapshot};
+use crate::github::queries::{
+    GraphQlRequest, GraphQlResponse, ListItemsPageData, RateLimitDto, StarredReposData,
+    UpdateUserListsData, UserListsData, FETCH_LIST_ITEMS_QUERY, FETCH_STARRED_REPOS_QUERY,
+    FETCH_USER_LISTS_QUERY, UPDATE_USER_LISTS_FOR_ITEM_MUTATION,
+};
+
+const GITHUB_GRAPHQL_ENDPOINT: &str = "https://api.github.com/graphql";
+
+/// Errors returned by the GitHub GraphQL client.
+#[derive(Debug, Error)]
+pub enum GitHubError {
+    #[error("invalid authentication header value")]
+    InvalidTokenHeader,
+    #[error("HTTP client initialization failed: {0}")]
+    ClientInit(String),
+    #[error("HTTP request failed: {0}")]
+    Http(#[from] reqwest::Error),
+    #[error("GitHub API returned HTTP {status}: {body}")]
+    HttpStatus { status: u16, body: String },
+    #[error("GitHub GraphQL error: {0}")]
+    GraphQl(String),
+    #[error("GitHub GraphQL response missing `data` payload")]
+    MissingData,
+}
+
+/// Asynchronous GitHub GraphQL API v4 client.
+#[derive(Debug, Clone)]
+pub struct GitHubClient {
+    http: reqwest::Client,
+    endpoint: String,
+}
+
+impl GitHubClient {
+    /// Creates a new `GitHubClient` using pure-Rust TLS (`rustls-tls`) and automatic proxy support.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GitHubError::InvalidTokenHeader`] if the token contains invalid HTTP header bytes,
+    /// or [`GitHubError::ClientInit`] if the underlying HTTP client fails to build.
+    pub fn new(token: &str) -> Result<Self, GitHubError> {
+        let mut headers = HeaderMap::new();
+        let auth_val = HeaderValue::from_str(&format!("Bearer {token}"))
+            .map_err(|_| GitHubError::InvalidTokenHeader)?;
+        headers.insert(AUTHORIZATION, auth_val);
+        headers.insert(
+            USER_AGENT,
+            HeaderValue::from_static(concat!("gh-starry/", env!("CARGO_PKG_VERSION"))),
+        );
+        headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+
+        let http = reqwest::Client::builder()
+            .default_headers(headers)
+            .build()
+            .map_err(|err| GitHubError::ClientInit(err.to_string()))?;
+
+        Ok(Self {
+            http,
+            endpoint: GITHUB_GRAPHQL_ENDPOINT.to_owned(),
+        })
+    }
+
+    /// Executes a typed GraphQL request and returns the parsed `data` payload.
+    async fn execute<V: Serialize, T: DeserializeOwned>(
+        &self,
+        query: &str,
+        variables: V,
+    ) -> Result<T, GitHubError> {
+        let payload = GraphQlRequest { query, variables };
+        let response = self.http.post(&self.endpoint).json(&payload).send().await?;
+        let status = response.status();
+        if !status.is_success() {
+            let body = response.text().await.unwrap_or_default();
+            return Err(GitHubError::HttpStatus {
+                status: status.as_u16(),
+                body,
+            });
+        }
+        let parsed: GraphQlResponse<T> = response.json().await?;
+        if let Some(errors) = parsed.errors {
+            if !errors.is_empty() {
+                let joined = errors
+                    .into_iter()
+                    .map(|e| e.message)
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                return Err(GitHubError::GraphQl(joined));
+            }
+        }
+        parsed.data.ok_or(GitHubError::MissingData)
+    }
+
+    /// Fetches all user Star Lists, all paginated starred repositories, memberships, and rate limit.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GitHubError`] on network, HTTP, or GraphQL failures.
+    pub async fn fetch_all(&self) -> Result<SyncSnapshot, GitHubError> {
+        let (lists, lists_rate_limit) = self.fetch_all_lists().await?;
+        let (mut repos, repos_rate_limit) = self.fetch_all_starred_repos().await?;
+        attach_list_memberships(&lists, &mut repos);
+        let rate_limit = repos_rate_limit.or(lists_rate_limit).unwrap_or(RateLimit {
+            remaining: 0,
+            limit: 5000,
+            reset_at: String::new(),
+        });
+        Ok(SyncSnapshot {
+            lists,
+            repos,
+            rate_limit,
+        })
+    }
+
+    async fn fetch_all_lists(&self) -> Result<(Vec<StarList>, Option<RateLimit>), GitHubError> {
+        let mut lists = Vec::new();
+        let mut cursor: Option<String> = None;
+        let mut latest_rate_limit: Option<RateLimit>;
+
+        loop {
+            let data: UserListsData = self
+                .execute(FETCH_USER_LISTS_QUERY, json!({ "listsCursor": cursor }))
+                .await?;
+            latest_rate_limit = Some(map_rate_limit(data.rate_limit));
+
+            for node in data.viewer.lists.nodes.into_iter().flatten() {
+                let mut repo_ids: Vec<String> = node
+                    .items
+                    .nodes
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|item| item.id)
+                    .collect();
+
+                if node.items.page_info.has_next_page {
+                    let (extra_ids, rl) = self
+                        .fetch_remaining_list_items(&node.id, node.items.page_info.end_cursor)
+                        .await?;
+                    repo_ids.extend(extra_ids);
+                    if let Some(rl) = rl {
+                        latest_rate_limit = Some(rl);
+                    }
+                }
+
+                lists.push(StarList {
+                    id: node.id,
+                    name: node.name,
+                    description: node.description,
+                    repo_ids,
+                });
+            }
+
+            if data.viewer.lists.page_info.has_next_page {
+                cursor = data.viewer.lists.page_info.end_cursor;
+            } else {
+                break;
+            }
+        }
+
+        Ok((lists, latest_rate_limit))
+    }
+
+    async fn fetch_remaining_list_items(
+        &self,
+        list_id: &str,
+        mut cursor: Option<String>,
+    ) -> Result<(Vec<String>, Option<RateLimit>), GitHubError> {
+        let mut repo_ids = Vec::new();
+        let mut latest_rate_limit: Option<RateLimit> = None;
+
+        while cursor.is_some() {
+            let data: ListItemsPageData = self
+                .execute(
+                    FETCH_LIST_ITEMS_QUERY,
+                    json!({ "listId": list_id, "itemsCursor": cursor }),
+                )
+                .await?;
+            latest_rate_limit = Some(map_rate_limit(data.rate_limit));
+
+            let Some(wrapper) = data.node else {
+                break;
+            };
+            repo_ids.extend(
+                wrapper
+                    .items
+                    .nodes
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|item| item.id),
+            );
+            if wrapper.items.page_info.has_next_page {
+                cursor = wrapper.items.page_info.end_cursor;
+            } else {
+                break;
+            }
+        }
+
+        Ok((repo_ids, latest_rate_limit))
+    }
+
+    async fn fetch_all_starred_repos(
+        &self,
+    ) -> Result<(Vec<Repository>, Option<RateLimit>), GitHubError> {
+        let mut repos = Vec::new();
+        let mut cursor: Option<String> = None;
+        let mut latest_rate_limit: Option<RateLimit>;
+
+        loop {
+            let data: StarredReposData = self
+                .execute(FETCH_STARRED_REPOS_QUERY, json!({ "reposCursor": cursor }))
+                .await?;
+            latest_rate_limit = Some(map_rate_limit(data.rate_limit));
+
+            for edge in data.viewer.starred_repositories.edges.into_iter().flatten() {
+                repos.push(Repository {
+                    id: edge.node.id,
+                    name_with_owner: edge.node.name_with_owner,
+                    description: edge.node.description,
+                    stargazer_count: edge.node.stargazer_count,
+                    primary_language: edge.node.primary_language.map(|lang| lang.name),
+                    updated_at: edge.node.updated_at,
+                    starred_at: edge.starred_at,
+                    url: edge.node.url,
+                    list_ids: Vec::new(),
+                });
+            }
+
+            if data.viewer.starred_repositories.page_info.has_next_page {
+                cursor = data.viewer.starred_repositories.page_info.end_cursor;
+            } else {
+                break;
+            }
+        }
+
+        Ok((repos, latest_rate_limit))
+    }
+
+    /// Updates the complete set of Star Lists for a single repository item.
+    ///
+    /// Callers MUST pass all preserved Star List IDs for this repository to avoid removing it from
+    /// other lists.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GitHubError`] on network, HTTP, or GraphQL failures.
+    pub async fn update_user_lists_for_item(
+        &self,
+        item_id: &str,
+        list_ids: &[String],
+    ) -> Result<Vec<String>, GitHubError> {
+        let data: UpdateUserListsData = self
+            .execute(
+                UPDATE_USER_LISTS_FOR_ITEM_MUTATION,
+                json!({ "itemId": item_id, "listIds": list_ids }),
+            )
+            .await?;
+        let updated = data
+            .update_user_lists_for_item
+            .map_or_default(|payload| payload.user_lists.into_iter().map(|l| l.id).collect());
+        Ok(updated)
+    }
+}
+
+fn map_rate_limit(dto: RateLimitDto) -> RateLimit {
+    RateLimit {
+        remaining: dto.remaining,
+        limit: dto.limit,
+        reset_at: dto.reset_at,
+    }
+}
+
+/// Cross-references `lists` to populate `Repository::list_ids` for every starred repository.
+pub fn attach_list_memberships(lists: &[StarList], repos: &mut [Repository]) {
+    let mut memberships: HashMap<&str, Vec<String>> = HashMap::new();
+    for list in lists {
+        for repo_id in &list.repo_ids {
+            memberships
+                .entry(repo_id.as_str())
+                .or_default()
+                .push(list.id.clone());
+        }
+    }
+    for repo in repos {
+        if let Some(ids) = memberships.get(repo.id.as_str()) {
+            repo.list_ids.clone_from(ids);
+        } else {
+            repo.list_ids.clear();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn attach_list_memberships_maps_single_multi_and_uncategorized_repos() {
+        let lists = vec![
+            StarList {
+                id: "L1".to_owned(),
+                name: "Rust".to_owned(),
+                description: None,
+                repo_ids: vec!["R1".to_owned(), "R2".to_owned()],
+            },
+            StarList {
+                id: "L2".to_owned(),
+                name: "TUI".to_owned(),
+                description: None,
+                repo_ids: vec!["R2".to_owned()],
+            },
+        ];
+        let mut repos = vec![
+            Repository {
+                id: "R1".to_owned(),
+                name_with_owner: "a/one".to_owned(),
+                description: None,
+                stargazer_count: 10,
+                primary_language: None,
+                updated_at: String::new(),
+                starred_at: String::new(),
+                url: String::new(),
+                list_ids: Vec::new(),
+            },
+            Repository {
+                id: "R2".to_owned(),
+                name_with_owner: "b/two".to_owned(),
+                description: None,
+                stargazer_count: 20,
+                primary_language: None,
+                updated_at: String::new(),
+                starred_at: String::new(),
+                url: String::new(),
+                list_ids: Vec::new(),
+            },
+            Repository {
+                id: "R3".to_owned(),
+                name_with_owner: "c/three".to_owned(),
+                description: None,
+                stargazer_count: 30,
+                primary_language: None,
+                updated_at: String::new(),
+                starred_at: String::new(),
+                url: String::new(),
+                list_ids: Vec::new(),
+            },
+        ];
+
+        attach_list_memberships(&lists, &mut repos);
+
+        assert_eq!(repos[0].list_ids, vec!["L1"]);
+        assert_eq!(repos[1].list_ids, vec!["L1", "L2"]);
+        assert_eq!(repos[2].list_ids, Vec::<String>::new());
+    }
+}
