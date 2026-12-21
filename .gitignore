@@ -3,7 +3,7 @@
 # IDEs & Editors
 .zed/
 .idea/
-.vscode/*
+.vscode/
 .openidea/
 *.code-workspace
 
@@ -16,7 +16,7 @@
 .env
 .env.*
 
-# AI & SDD tooling
+# AI & SDD Tooling
 .specify/
 .claude/
 .wibey/
