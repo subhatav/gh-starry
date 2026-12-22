@@ -1,6 +1,8 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::domain::{RateLimit, Repository, StarList, SyncProgress, matches_filter};
+use crate::domain::{
+    ListOrderState, RateLimit, Repository, StarList, SyncProgress, matches_filter,
+};
 use crate::export::{ExportFormat, ExportScope};
 
 /// 10-frame Braille spinner used during initial sync and manual refresh.
@@ -70,12 +72,22 @@ pub struct Toast {
     pub message: String,
 }
 
+fn normalize_status_message(message: impl Into<String>) -> String {
+    let raw = message.into();
+    let trimmed = raw.trim();
+    if trimmed.ends_with("...") {
+        trimmed.to_owned()
+    } else {
+        trimmed.trim_end_matches('.').to_owned()
+    }
+}
+
 impl Toast {
     #[must_use]
     pub fn info(message: impl Into<String>) -> Self {
         Self {
             kind: ToastKind::Info,
-            message: message.into(),
+            message: normalize_status_message(message),
         }
     }
 
@@ -83,7 +95,7 @@ impl Toast {
     pub fn success(message: impl Into<String>) -> Self {
         Self {
             kind: ToastKind::Success,
-            message: message.into(),
+            message: normalize_status_message(message),
         }
     }
 
@@ -91,7 +103,7 @@ impl Toast {
     pub fn error(message: impl Into<String>) -> Self {
         Self {
             kind: ToastKind::Error,
-            message: message.into(),
+            message: normalize_status_message(message),
         }
     }
 }
@@ -252,6 +264,7 @@ pub struct AppState {
     pub selected_repo: usize,
     pub selected_repo_ids: HashSet<String>,
     pub staged_orders: HashMap<String, Vec<String>>,
+    pub list_orders: HashMap<String, ListOrderState>,
     pub filter_query: String,
     pub filter_editing: bool,
     pub terminal_width: u16,
@@ -281,6 +294,7 @@ impl Default for AppState {
             selected_repo: 0,
             selected_repo_ids: HashSet::new(),
             staged_orders: HashMap::new(),
+            list_orders: HashMap::new(),
             filter_query: String::new(),
             filter_editing: false,
             terminal_width: 120,
@@ -311,6 +325,14 @@ impl AppState {
     #[must_use]
     pub fn spinner_glyph(&self) -> &'static str {
         SPINNER_FRAMES[self.spinner_frame % SPINNER_FRAMES.len()]
+    }
+
+    /// Returns the active ordering state for the currently selected sidebar view.
+    #[must_use]
+    pub fn active_list_order_state(&self) -> ListOrderState {
+        self.active_user_list()
+            .and_then(|list| self.list_orders.get(&list.id).copied())
+            .unwrap_or(ListOrderState::GitHubOrder)
     }
 
     /// Returns all sidebar entries in display order: `AllStars`, `Uncategorized`, then user lists.
@@ -468,5 +490,30 @@ impl AppState {
         if self.selected_repo > max_repo {
             self.selected_repo = max_repo;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn toast_normalizes_trailing_periods_but_preserves_ellipsis() {
+        assert_eq!(
+            Toast::info("No list membership changes.").message,
+            "No list membership changes"
+        );
+        assert_eq!(
+            Toast::success("Created list \"Rust\".").message,
+            "Created list \"Rust\""
+        );
+        assert_eq!(
+            Toast::error("Export failed: disk full.").message,
+            "Export failed: disk full"
+        );
+        assert_eq!(
+            Toast::info("Mutation already in flight...").message,
+            "Mutation already in flight..."
+        );
     }
 }

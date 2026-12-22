@@ -13,7 +13,7 @@ A fast, lean Rust TUI for organizing, sorting, and reordering GitHub Star Lists 
 - **Modern Responsive Layout**: Top status header with `@username`, active mode pills, and responsive rate-limit display above a resizable split of sidebar.
 - **Instant Launch & Dynamic Pagination**: Renders immediately with animated live sync counts and viewport-aware pagination indicators across both panes.
 - **Full Star List Management**: Create, edit (name, description, and visibility), and delete Star Lists, or batch-assign multi-selected repositories with tri-state checkboxes.
-- **Sort & Reorder on GitHub.com**: Sort/reverse by Stars, Updated, Name, Language, or Starred Date, or manually reorder with undo, then push the minimal diff with a live progress bar.
+- **Sort & Reorder on GitHub.com**: Sort/reverse by Stars, Updated, Name, Language, or Starred Date, or manually reorder with reset, then push the minimal diff with a live progress bar.
 - **Resizable Repo Detail Modal**: Inspect full wrapped descriptions, styled metadata badges (stars, language, topics, lists), and URLs in a scrollable, resizable modal.
 - **Live Fuzzy Filter & In-TUI Export**: Filter instantaneously across names, descriptions, topics, and languages, and export to Markdown (awesome-list) or JSON.
 - **In-Memory Multi-Account Switcher**: Onboard interactively or hot-swap GitHub tokens on the fly without ever writing credentials to disk. No saving at all.
@@ -70,7 +70,7 @@ All single-letter shortcuts are **case-insensitive** in normal mode and non-text
 |---|---|
 | `s` / `v` | Open sort picker / Reverse current list order (staged) |
 | `Opt+↑` / `Opt+↓` *(macOS)* · `Alt+↑` / `Alt+↓` | Move repository up / down in staged list order |
-| `u` | Undo staged order changes for the active list |
+| `z` | Reset staged order changes for the active list |
 | `p` | Push staged order to GitHub.com (with confirmation & progress bar) |
 
 ### Account & Utilities

@@ -44,6 +44,30 @@ pub fn format_rate_limit(rate_limit: Option<&RateLimit>, area_width: u16) -> (St
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StatusVisualKind {
+    Loading { spinner: &'static str },
+    Info,
+    Success,
+    Error,
+}
+
+fn format_status_line(kind: StatusVisualKind, message: &str) -> Line<'static> {
+    let trimmed = message.trim();
+    let clean = if trimmed.ends_with("...") {
+        trimmed
+    } else {
+        trimmed.trim_end_matches('.')
+    };
+    let (prefix, style) = match kind {
+        StatusVisualKind::Loading { spinner } => (spinner, theme::loading_style()),
+        StatusVisualKind::Info => ("●", theme::loading_style()),
+        StatusVisualKind::Success => ("+", theme::success_style()),
+        StatusVisualKind::Error => ("x", theme::error_style()),
+    };
+    Line::from(Span::styled(format!("{prefix} {clean}"), style))
+}
+
 /// Renders the 3-zone Top Header Bar:
 /// - Left: `gh-starry` + optional `@username`
 /// - Center: live status / sync / toast message
@@ -76,29 +100,32 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
     frame.render_widget(Paragraph::new(Line::from(left_spans)), zones[0]);
 
     let center_line = if state.mutation_in_flight {
-        Line::from(Span::styled("[Saving...]", theme::loading_style()))
+        format_status_line(
+            StatusVisualKind::Loading {
+                spinner: state.spinner_glyph(),
+            },
+            "Saving...",
+        )
     } else if state.sync_status == SyncStatus::Loading && state.has_synced_once {
-        let spinner = state.spinner_glyph();
         let summary = state.sync_progress.as_ref().map_or_else(
             || "Syncing...".to_owned(),
             crate::domain::SyncProgress::format_summary,
         );
-        Line::from(Span::styled(
-            format!("{spinner} {summary}"),
-            theme::loading_style(),
-        ))
+        format_status_line(
+            StatusVisualKind::Loading {
+                spinner: state.spinner_glyph(),
+            },
+            &summary,
+        )
     } else if let Some(toast) = &state.toast {
-        let style = match toast.kind {
-            ToastKind::Info => theme::loading_style(),
-            ToastKind::Success => theme::success_style(),
-            ToastKind::Error => theme::error_style(),
+        let kind = match toast.kind {
+            ToastKind::Info => StatusVisualKind::Info,
+            ToastKind::Success => StatusVisualKind::Success,
+            ToastKind::Error => StatusVisualKind::Error,
         };
-        Line::from(Span::styled(format!("[{}]", toast.message), style))
+        format_status_line(kind, &toast.message)
     } else if let SyncStatus::Error(msg) = &state.sync_status {
-        Line::from(Span::styled(
-            format!("[Error: {msg}]"),
-            theme::error_style(),
-        ))
+        format_status_line(StatusVisualKind::Error, &format!("Error: {msg}"))
     } else {
         let selected_count = state.selected_repo_ids.len();
         let is_dirty = state.active_list_is_dirty();
@@ -164,6 +191,23 @@ mod tests {
         assert!(format_rate_limit(Some(&exhausted), 60).0.contains("0/5000"));
         assert_eq!(format_rate_limit(None, 120).0, "Rate Limit: --");
         assert_eq!(format_rate_limit(None, 60).0, "RL: --");
+    }
+
+    #[test]
+    fn unified_status_formatter_omits_brackets_and_trailing_periods() {
+        let saving = format_status_line(StatusVisualKind::Loading { spinner: "⠋" }, "Saving...");
+        assert_eq!(saving.to_string(), "⠋ Saving...");
+        assert!(!saving.to_string().contains('['));
+
+        let info = format_status_line(StatusVisualKind::Info, "Sorted by Name (Z -> A).");
+        assert_eq!(info.to_string(), "● Sorted by Name (Z -> A)");
+
+        let success = format_status_line(StatusVisualKind::Success, "Created list \"Rust\"");
+        assert_eq!(success.to_string(), "+ Created list \"Rust\"");
+
+        let err = format_status_line(StatusVisualKind::Error, "Error: network timeout.");
+        assert_eq!(err.to_string(), "x Error: network timeout");
+        assert!(!err.to_string().contains('['));
     }
 
     #[test]

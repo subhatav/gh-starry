@@ -62,8 +62,8 @@ fn build_ribbon_line(ctx: RibbonContext) -> Line<'static> {
             Span::raw("Clear "),
             Span::styled("[p] ", theme::unsaved_ribbon_hint()),
             Span::raw("Push "),
-            Span::styled("[u] ", theme::unsaved_ribbon_hint()),
-            Span::raw("Undo "),
+            Span::styled("[z] ", theme::unsaved_ribbon_hint()),
+            Span::raw("Reset "),
             Span::styled("[Enter/i] ", theme::key_hint()),
             Span::raw("Detail "),
             Span::styled("[?] ", theme::key_hint()),
@@ -86,8 +86,8 @@ fn build_ribbon_line(ctx: RibbonContext) -> Line<'static> {
         RibbonContext::UnsavedOrder => Line::from(vec![
             Span::styled(" [p] ", theme::unsaved_ribbon_hint()),
             Span::raw("Push "),
-            Span::styled("[u] ", theme::unsaved_ribbon_hint()),
-            Span::raw("Undo "),
+            Span::styled("[z] ", theme::unsaved_ribbon_hint()),
+            Span::raw("Reset "),
             Span::styled(theme::reorder_ribbon_hint(), theme::key_hint()),
             Span::raw("Reorder "),
             Span::styled("[Enter/i] ", theme::key_hint()),
@@ -383,7 +383,7 @@ mod tests {
             .collect();
         assert!(text.contains("[m] Assign"));
         assert!(text.contains("[p] Push"));
-        assert!(text.contains("[u] Undo"));
+        assert!(text.contains("[z] Reset"));
         assert!(text.contains("[Enter/i] Detail"));
     }
 

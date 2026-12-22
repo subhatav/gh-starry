@@ -5,7 +5,7 @@ use crate::app::modal_update::{
     set_staged_order,
 };
 use crate::app::state::{AppState, ModalState, PaneFocus, SidebarEntry, SyncStatus, Toast};
-use crate::domain::{SortMode, SyncProgress, plan_minimal_reorder, swap_adjacent};
+use crate::domain::{ListOrderState, SortMode, SyncProgress, plan_minimal_reorder, swap_adjacent};
 use crate::export::{ExportFormat, ExportScope, default_export_path};
 
 /// Pure Elm-style state transition: `(AppState, Action) -> (mutated AppState, Vec<Effect>)`.
@@ -46,6 +46,7 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
             state.lists = snapshot.lists;
             state.repos = snapshot.repos;
             state.rate_limit = Some(snapshot.rate_limit);
+            state.list_orders.clear();
             state.sync_status = SyncStatus::Idle;
             state.sync_progress = None;
             state.has_synced_once = true;
@@ -131,6 +132,7 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
                     list.repo_ids = fresh_ids;
                 }
                 state.staged_orders.remove(&list_id);
+                state.list_orders.remove(&list_id);
             }
             state.modal = ModalState::None;
             state.mutation_in_flight = false;
@@ -607,7 +609,7 @@ fn handle_normal_action(state: &mut AppState, action: &Action) -> Vec<Effect> {
             match state.active_sidebar_entry() {
                 SidebarEntry::AllStars | SidebarEntry::Uncategorized => {
                     state.toast = Some(Toast::info(
-                        "Virtual views (All Stars / Uncategorized) cannot be edited.",
+                        "Virtual views (All Stars / Uncategorized) cannot be edited",
                     ));
                 }
                 SidebarEntry::List(idx) => {
@@ -639,7 +641,7 @@ fn handle_normal_action(state: &mut AppState, action: &Action) -> Vec<Effect> {
             match state.active_sidebar_entry() {
                 SidebarEntry::AllStars | SidebarEntry::Uncategorized => {
                     state.toast = Some(Toast::info(
-                        "Virtual views (All Stars / Uncategorized) cannot be deleted.",
+                        "Virtual views (All Stars / Uncategorized) cannot be deleted",
                     ));
                 }
                 SidebarEntry::List(idx) => {
@@ -660,7 +662,7 @@ fn handle_normal_action(state: &mut AppState, action: &Action) -> Vec<Effect> {
         }
         Action::OpenSortPicker => {
             if state.active_user_list().is_none() {
-                state.toast = Some(Toast::info("Select a user Star List to sort and reorder."));
+                state.toast = Some(Toast::info("Select a user Star List to sort and reorder"));
                 return Vec::new();
             }
             state.modal = ModalState::SortPicker { selected: 0 };
@@ -678,8 +680,8 @@ fn handle_normal_action(state: &mut AppState, action: &Action) -> Vec<Effect> {
             move_selected_repo(state, false);
             Vec::new()
         }
-        Action::UndoOrder => {
-            undo_active_list_order(state);
+        Action::ResetOrder => {
+            reset_active_list_order(state);
             Vec::new()
         }
         Action::OpenPushConfirm => {
@@ -748,7 +750,7 @@ fn handle_normal_action(state: &mut AppState, action: &Action) -> Vec<Effect> {
 
 fn reverse_active_list_order(state: &mut AppState) {
     let Some(list) = state.active_user_list().cloned() else {
-        state.toast = Some(Toast::info("Select a user Star List to reverse order."));
+        state.toast = Some(Toast::info("Select a user Star List to reverse order"));
         return;
     };
     let mut order = state.effective_list_order(&list).to_vec();
@@ -757,7 +759,19 @@ fn reverse_active_list_order(state: &mut AppState) {
     }
     order.reverse();
     set_staged_order(state, &list.id, &list.repo_ids, order);
+    let current_order = state
+        .list_orders
+        .get(&list.id)
+        .copied()
+        .unwrap_or(ListOrderState::GitHubOrder);
+    let next_order = current_order.toggle_reverse();
+    if next_order == ListOrderState::GitHubOrder {
+        state.list_orders.remove(&list.id);
+    } else {
+        state.list_orders.insert(list.id.clone(), next_order);
+    }
     state.selected_repo = 0;
+    state.toast = Some(Toast::info(next_order.status_message()));
 }
 
 fn move_selected_repo(state: &mut AppState, move_down: bool) {
@@ -765,32 +779,32 @@ fn move_selected_repo(state: &mut AppState, move_down: bool) {
         return;
     }
     if !state.filter_query.trim().is_empty() {
-        state.toast = Some(Toast::info(
-            "Clear filter (Esc) before manually reordering.",
-        ));
+        state.toast = Some(Toast::info("Clear filter (Esc) before manually reordering"));
         return;
     }
     let Some(list) = state.active_user_list().cloned() else {
-        state.toast = Some(Toast::info("Only user Star Lists can be reordered."));
+        state.toast = Some(Toast::info("Only user Star Lists can be reordered"));
         return;
     };
     let mut order = state.effective_list_order(&list).to_vec();
     if let Some(new_idx) = swap_adjacent(&mut order, state.selected_repo, move_down) {
         set_staged_order(state, &list.id, &list.repo_ids, order);
+        state
+            .list_orders
+            .insert(list.id.clone(), ListOrderState::Custom { reversed: false });
         state.selected_repo = new_idx;
     }
 }
 
-fn undo_active_list_order(state: &mut AppState) {
+fn reset_active_list_order(state: &mut AppState) {
     let Some(list) = state.active_user_list().cloned() else {
         return;
     };
-    if state.staged_orders.remove(&list.id).is_some() {
+    let cleared_order = state.staged_orders.remove(&list.id).is_some();
+    let cleared_state = state.list_orders.remove(&list.id).is_some();
+    if cleared_order || cleared_state {
         state.clamp_selections();
-        state.toast = Some(Toast::info(format!(
-            "Discarded unsaved order for \"{}\".",
-            list.name
-        )));
+        state.toast = Some(Toast::info(format!("Reset order for \"{}\"", list.name)));
     }
 }
 
@@ -801,18 +815,19 @@ fn open_push_confirm_modal(state: &mut AppState) {
     }
     let Some(list) = state.active_user_list().cloned() else {
         state.toast = Some(Toast::info(
-            "Only user Star Lists can be pushed to GitHub.com.",
+            "Only user Star Lists can be pushed to GitHub.com",
         ));
         return;
     };
     let Some(target) = state.staged_orders.get(&list.id) else {
-        state.toast = Some(Toast::info("List order is already synced with GitHub.com."));
+        state.toast = Some(Toast::info("List order is already synced with GitHub.com"));
         return;
     };
     let plan = plan_minimal_reorder(&list.id, &list.repo_ids, target);
     if plan.moves.is_empty() {
         state.staged_orders.remove(&list.id);
-        state.toast = Some(Toast::info("List order is already synced with GitHub.com."));
+        state.list_orders.remove(&list.id);
+        state.toast = Some(Toast::info("List order is already synced with GitHub.com"));
         return;
     }
     state.modal = ModalState::ConfirmPush {
@@ -1123,18 +1138,23 @@ mod tests {
     }
 
     #[test]
-    fn manual_reorder_reverse_undo_and_dirty_quit_guard() {
+    fn manual_reorder_reverse_reset_and_dirty_quit_guard() {
         let mut state = AppState::new();
         let _ = update(&mut state, Action::SyncSucceeded(sample_snapshot()));
         // Navigate to L1 (Rust TUI: ["R1", "R2"])
         let _ = update(&mut state, Action::MoveDown);
         let _ = update(&mut state, Action::MoveDown);
         let _ = update(&mut state, Action::FocusRepos);
+        assert_eq!(state.active_list_order_state(), ListOrderState::GitHubOrder);
 
         // Move R1 down -> ["R2", "R1"]
         let _ = update(&mut state, Action::MoveRepoDown);
         assert!(state.is_list_dirty("L1"));
         assert_eq!(state.selected_repo, 1);
+        assert_eq!(
+            state.active_list_order_state(),
+            ListOrderState::Custom { reversed: false }
+        );
 
         // Quit while dirty opens ConfirmQuit instead of quitting immediately
         let _ = update(&mut state, Action::Quit);
@@ -1145,9 +1165,41 @@ mod tests {
         ));
         let _ = update(&mut state, Action::ModalCancel);
 
-        // Undo clears dirty state
-        let _ = update(&mut state, Action::UndoOrder);
+        // Reversing Custom reports Custom (reversed)
+        let _ = update(&mut state, Action::ReverseOrder);
+        assert_eq!(
+            state.active_list_order_state(),
+            ListOrderState::Custom { reversed: true }
+        );
+        assert_eq!(
+            state.toast.as_ref().map(|t| t.message.as_str()),
+            Some("Order: Custom (reversed)")
+        );
+
+        // Reset clears dirty state and restores GitHubOrder
+        let _ = update(&mut state, Action::ResetOrder);
         assert!(!state.is_list_dirty("L1"));
+        assert_eq!(state.active_list_order_state(), ListOrderState::GitHubOrder);
+        assert_eq!(
+            state.toast.as_ref().map(|t| t.message.as_str()),
+            Some("Reset order for \"Rust TUI\"")
+        );
+
+        // Sort by Name (index 2) then Reverse -> Sorted by Name (Z -> A)
+        let _ = update(&mut state, Action::OpenSortPicker);
+        let _ = update(&mut state, Action::ModalMoveDown);
+        let _ = update(&mut state, Action::ModalMoveDown);
+        let _ = update(&mut state, Action::ModalConfirm);
+        assert_eq!(
+            state.toast.as_ref().map(|t| t.message.as_str()),
+            Some("Sorted by Name (A -> Z)")
+        );
+        let _ = update(&mut state, Action::ReverseOrder);
+        assert_eq!(
+            state.toast.as_ref().map(|t| t.message.as_str()),
+            Some("Sorted by Name (Z -> A)")
+        );
+        let _ = update(&mut state, Action::ResetOrder);
 
         // Reverse twice auto-clears dirty state
         let _ = update(&mut state, Action::ReverseOrder);

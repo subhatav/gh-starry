@@ -41,7 +41,7 @@ pub enum Action {
     ReverseOrder,
     MoveRepoDown,
     MoveRepoUp,
-    UndoOrder,
+    ResetOrder,
     OpenPushConfirm,
     StartFilter,
     FilterChar(char),
