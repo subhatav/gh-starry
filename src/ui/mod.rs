@@ -8,9 +8,10 @@ pub mod theme;
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::Paragraph;
+use ratatui::widgets::{Block, Paragraph};
 
 use crate::app::AppState;
+use crate::ui::theme::ThemePalette;
 
 /// Minimum usable terminal width in columns.
 pub const MIN_TERMINAL_WIDTH: u16 = 60;
@@ -108,8 +109,11 @@ pub fn compute_pane_page_sizes(terminal_height: u16, detail_pane_height: u16) ->
 /// - Active modal overlay
 pub fn render(frame: &mut Frame, state: &AppState) {
     let area = frame.area();
+    let palette = theme::palette(state.theme);
+    frame.render_widget(Block::default().style(palette.surface_style()), area);
+
     if area.width < MIN_TERMINAL_WIDTH || area.height < MIN_TERMINAL_HEIGHT {
-        render_too_small(frame, area);
+        render_too_small(frame, area, &palette);
         return;
     }
 
@@ -135,30 +139,30 @@ pub fn render(frame: &mut Frame, state: &AppState) {
     let visible_repos = state.visible_repos();
     let selected_repo = visible_repos.get(state.selected_repo).copied();
 
-    header::render(frame, vertical[0], state);
-    lists_pane::render(frame, horizontal[0], state);
-    repos_pane::render(frame, horizontal[1], state, &visible_repos);
-    detail_pane::render(frame, vertical[2], state, selected_repo);
-    modal::render(frame, state);
+    header::render(frame, vertical[0], state, &palette);
+    lists_pane::render(frame, horizontal[0], state, &palette);
+    repos_pane::render(frame, horizontal[1], state, &visible_repos, &palette);
+    detail_pane::render(frame, vertical[2], state, selected_repo, &palette);
+    modal::render(frame, state, &palette);
     if state.modal == crate::app::ModalState::None && state.is_first_load_syncing() {
-        modal::render_sync_overlay(frame, state);
+        modal::render_sync_overlay(frame, state, &palette);
     }
 }
 
-fn render_too_small(frame: &mut Frame, area: Rect) {
+fn render_too_small(frame: &mut Frame, area: Rect, palette: &ThemePalette) {
     if area.width == 0 || area.height == 0 {
         return;
     }
 
     let lines = vec![
-        Line::from(Span::styled("Terminal too small", theme::error_style())),
+        Line::from(Span::styled("Terminal too small", palette.error_style())),
         Line::from(format!(
             "Current: {}x{}  |  Minimum: {}x{}",
             area.width, area.height, MIN_TERMINAL_WIDTH, MIN_TERMINAL_HEIGHT
         )),
         Line::from(Span::styled(
             "Resize window or press q to quit",
-            theme::muted(),
+            palette.muted(),
         )),
     ];
 
@@ -170,7 +174,12 @@ fn render_too_small(frame: &mut Frame, area: Rect) {
         area.width,
         msg_height,
     );
-    frame.render_widget(Paragraph::new(lines).alignment(Alignment::Center), centered);
+    frame.render_widget(
+        Paragraph::new(lines)
+            .style(palette.surface_style())
+            .alignment(Alignment::Center),
+        centered,
+    );
 }
 
 #[cfg(test)]

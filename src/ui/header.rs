@@ -6,12 +6,16 @@ use ratatui::widgets::Paragraph;
 
 use crate::app::{AppState, SyncStatus, ToastKind};
 use crate::domain::RateLimit;
-use crate::ui::theme;
+use crate::ui::theme::ThemePalette;
 
 /// Formats the GitHub API rate-limit indicator responsively based on available terminal width
 /// so it never overflows or clips off-screen at any usable width (`>= 60` columns).
 #[must_use]
-pub fn format_rate_limit(rate_limit: Option<&RateLimit>, area_width: u16) -> (String, Style) {
+pub fn format_rate_limit(
+    rate_limit: Option<&RateLimit>,
+    area_width: u16,
+    palette: &ThemePalette,
+) -> (String, Style) {
     match rate_limit {
         Some(rl) if rl.remaining == 0 => {
             let text = if area_width >= 95 {
@@ -19,7 +23,7 @@ pub fn format_rate_limit(rate_limit: Option<&RateLimit>, area_width: u16) -> (St
             } else {
                 format!("RL EXHAUSTED 0/{}", rl.limit)
             };
-            (text, theme::error_style())
+            (text, palette.error_style())
         }
         Some(rl) => {
             let text = if area_width >= 90 {
@@ -31,7 +35,7 @@ pub fn format_rate_limit(rate_limit: Option<&RateLimit>, area_width: u16) -> (St
             } else {
                 format!("{}/{}", rl.remaining, rl.limit)
             };
-            (text, theme::muted())
+            (text, palette.muted())
         }
         None => {
             let text = if area_width >= 90 {
@@ -39,7 +43,7 @@ pub fn format_rate_limit(rate_limit: Option<&RateLimit>, area_width: u16) -> (St
             } else {
                 "RL: --".to_owned()
             };
-            (text, theme::muted())
+            (text, palette.muted())
         }
     }
 }
@@ -52,7 +56,11 @@ enum StatusVisualKind {
     Error,
 }
 
-fn format_status_line(kind: StatusVisualKind, message: &str) -> Line<'static> {
+fn format_status_line(
+    kind: StatusVisualKind,
+    message: &str,
+    palette: &ThemePalette,
+) -> Line<'static> {
     let trimmed = message.trim();
     let clean = if trimmed.ends_with("...") {
         trimmed
@@ -60,10 +68,10 @@ fn format_status_line(kind: StatusVisualKind, message: &str) -> Line<'static> {
         trimmed.trim_end_matches('.')
     };
     let (prefix, style) = match kind {
-        StatusVisualKind::Loading { spinner } => (spinner, theme::loading_style()),
-        StatusVisualKind::Info => ("●", theme::loading_style()),
-        StatusVisualKind::Success => ("+", theme::success_style()),
-        StatusVisualKind::Error => ("x", theme::error_style()),
+        StatusVisualKind::Loading { spinner } => (spinner, palette.loading_style()),
+        StatusVisualKind::Info => ("●", palette.loading_style()),
+        StatusVisualKind::Success => ("+", palette.success_style()),
+        StatusVisualKind::Error => ("x", palette.error_style()),
     };
     Line::from(Span::styled(format!("{prefix} {clean}"), style))
 }
@@ -72,16 +80,16 @@ fn format_status_line(kind: StatusVisualKind, message: &str) -> Line<'static> {
 /// - Left: `gh-starry` + optional `@username`
 /// - Center: live status / sync / toast message
 /// - Right: responsively abbreviated GitHub API Rate Limit
-pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
-    let mut left_spans = vec![Span::styled(" gh-starry", theme::header_title())];
+pub fn render(frame: &mut Frame, area: Rect, state: &AppState, palette: &ThemePalette) {
+    let mut left_spans = vec![Span::styled(" gh-starry", palette.header_title())];
     let mut left_len = " gh-starry".len();
     if let Some(login) = &state.viewer_login {
         let user_text = format!(" · @{login}");
         left_len = left_len.saturating_add(user_text.chars().count());
-        left_spans.push(Span::styled(user_text, theme::header_user()));
+        left_spans.push(Span::styled(user_text, palette.header_user()));
     }
 
-    let (rl_text, rl_style) = format_rate_limit(state.rate_limit.as_ref(), area.width);
+    let (rl_text, rl_style) = format_rate_limit(state.rate_limit.as_ref(), area.width, palette);
     let right_display = format!("{rl_text} ");
     let right_len = u16::try_from(right_display.chars().count()).unwrap_or(u16::MAX);
     let left_w = u16::try_from(left_len)
@@ -97,7 +105,10 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
         ])
         .split(area);
 
-    frame.render_widget(Paragraph::new(Line::from(left_spans)), zones[0]);
+    frame.render_widget(
+        Paragraph::new(Line::from(left_spans)).style(palette.surface_style()),
+        zones[0],
+    );
 
     let center_line = if state.mutation_in_flight {
         format_status_line(
@@ -105,6 +116,7 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
                 spinner: state.spinner_glyph(),
             },
             "Saving...",
+            palette,
         )
     } else if state.sync_status == SyncStatus::Loading && state.has_synced_once {
         let summary = state.sync_progress.as_ref().map_or_else(
@@ -116,6 +128,7 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
                 spinner: state.spinner_glyph(),
             },
             &summary,
+            palette,
         )
     } else if let Some(toast) = &state.toast {
         let kind = match toast.kind {
@@ -123,9 +136,9 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
             ToastKind::Success => StatusVisualKind::Success,
             ToastKind::Error => StatusVisualKind::Error,
         };
-        format_status_line(kind, &toast.message)
+        format_status_line(kind, &toast.message, palette)
     } else if let SyncStatus::Error(msg) = &state.sync_status {
-        format_status_line(StatusVisualKind::Error, &format!("Error: {msg}"))
+        format_status_line(StatusVisualKind::Error, &format!("Error: {msg}"), palette)
     } else {
         let selected_count = state.selected_repo_ids.len();
         let is_dirty = state.active_list_is_dirty();
@@ -133,24 +146,27 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
         if selected_count > 0 {
             spans.push(Span::styled(
                 format!(" ● {selected_count} SELECTED "),
-                theme::selection_badge(),
+                palette.selection_badge(),
             ));
         }
         if is_dirty {
             if !spans.is_empty() {
                 spans.push(Span::raw(" "));
             }
-            spans.push(Span::styled(" ● UNSAVED ORDER ", theme::unsaved_badge()));
+            spans.push(Span::styled(" ● UNSAVED ORDER ", palette.unsaved_badge()));
         }
         Line::from(spans)
     };
     frame.render_widget(
-        Paragraph::new(center_line).alignment(Alignment::Center),
+        Paragraph::new(center_line)
+            .style(palette.surface_style())
+            .alignment(Alignment::Center),
         zones[1],
     );
 
     frame.render_widget(
         Paragraph::new(Line::from(Span::styled(right_display, rl_style)))
+            .style(palette.surface_style())
             .alignment(Alignment::Right),
         zones[2],
     );
@@ -175,37 +191,84 @@ mod tests {
     #[test]
     fn format_rate_limit_abbreviates_responsively() {
         let rl = sample_rl(4980, 5000);
-        assert_eq!(format_rate_limit(Some(&rl), 120).0, "Rate Limit: 4980/5000");
-        assert_eq!(format_rate_limit(Some(&rl), 80).0, "RL: 4980/5000");
-        assert_eq!(format_rate_limit(Some(&rl), 60).0, "4980/5k");
+        assert_eq!(
+            format_rate_limit(
+                Some(&rl),
+                120,
+                &crate::ui::theme::palette(crate::domain::ThemeId::default())
+            )
+            .0,
+            "Rate Limit: 4980/5000"
+        );
+        assert_eq!(
+            format_rate_limit(
+                Some(&rl),
+                80,
+                &crate::ui::theme::palette(crate::domain::ThemeId::default())
+            )
+            .0,
+            "RL: 4980/5000"
+        );
+        assert_eq!(
+            format_rate_limit(
+                Some(&rl),
+                60,
+                &crate::ui::theme::palette(crate::domain::ThemeId::default())
+            )
+            .0,
+            "4980/5k"
+        );
     }
 
     #[test]
     fn format_rate_limit_handles_exhausted_and_none() {
         let exhausted = sample_rl(0, 5000);
+        let p = crate::ui::theme::palette(crate::domain::ThemeId::default());
         assert!(
-            format_rate_limit(Some(&exhausted), 120)
+            format_rate_limit(Some(&exhausted), 120, &p)
                 .0
                 .contains("EXHAUSTED")
         );
-        assert!(format_rate_limit(Some(&exhausted), 60).0.contains("0/5000"));
-        assert_eq!(format_rate_limit(None, 120).0, "Rate Limit: --");
-        assert_eq!(format_rate_limit(None, 60).0, "RL: --");
+        assert!(
+            format_rate_limit(Some(&exhausted), 60, &p)
+                .0
+                .contains("0/5000")
+        );
+        assert_eq!(
+            format_rate_limit(
+                None,
+                120,
+                &crate::ui::theme::palette(crate::domain::ThemeId::default())
+            )
+            .0,
+            "Rate Limit: --"
+        );
+        assert_eq!(
+            format_rate_limit(
+                None,
+                60,
+                &crate::ui::theme::palette(crate::domain::ThemeId::default())
+            )
+            .0,
+            "RL: --"
+        );
     }
 
     #[test]
     fn unified_status_formatter_omits_brackets_and_trailing_periods() {
-        let saving = format_status_line(StatusVisualKind::Loading { spinner: "⠋" }, "Saving...");
+        let p = crate::ui::theme::palette(crate::domain::ThemeId::default());
+        let saving =
+            format_status_line(StatusVisualKind::Loading { spinner: "⠋" }, "Saving...", &p);
         assert_eq!(saving.to_string(), "⠋ Saving...");
         assert!(!saving.to_string().contains('['));
 
-        let info = format_status_line(StatusVisualKind::Info, "Sorted by Name (Z -> A).");
+        let info = format_status_line(StatusVisualKind::Info, "Sorted by Name (Z -> A).", &p);
         assert_eq!(info.to_string(), "● Sorted by Name (Z -> A)");
 
-        let success = format_status_line(StatusVisualKind::Success, "Created list \"Rust\"");
+        let success = format_status_line(StatusVisualKind::Success, "Created list \"Rust\"", &p);
         assert_eq!(success.to_string(), "+ Created list \"Rust\"");
 
-        let err = format_status_line(StatusVisualKind::Error, "Error: network timeout.");
+        let err = format_status_line(StatusVisualKind::Error, "Error: network timeout.", &p);
         assert_eq!(err.to_string(), "x Error: network timeout");
         assert!(!err.to_string().contains('['));
     }
@@ -220,7 +283,7 @@ mod tests {
         let backend = TestBackend::new(60, 1);
         let mut terminal = Terminal::new(backend).expect("test backend");
         terminal
-            .draw(|f| render(f, f.area(), &state))
+            .draw(|f| render(f, f.area(), &state, &crate::ui::theme::palette(state.theme)))
             .expect("draw header");
 
         let line: String = terminal
@@ -252,7 +315,7 @@ mod tests {
         let backend = TestBackend::new(100, 1);
         let mut terminal = Terminal::new(backend).expect("test backend");
         terminal
-            .draw(|f| render(f, f.area(), &state))
+            .draw(|f| render(f, f.area(), &state, &crate::ui::theme::palette(state.theme)))
             .expect("draw header");
         let initial_line: String = terminal
             .backend()
@@ -267,7 +330,7 @@ mod tests {
         // Background refresh (has_synced_once = true): header shows animated spinner & progress
         state.has_synced_once = true;
         terminal
-            .draw(|f| render(f, f.area(), &state))
+            .draw(|f| render(f, f.area(), &state, &crate::ui::theme::palette(state.theme)))
             .expect("draw header");
         let line: String = terminal
             .backend()
@@ -301,7 +364,7 @@ mod tests {
         let backend = TestBackend::new(100, 1);
         let mut terminal = Terminal::new(backend).expect("test backend");
         terminal
-            .draw(|f| render(f, f.area(), &state))
+            .draw(|f| render(f, f.area(), &state, &crate::ui::theme::palette(state.theme)))
             .expect("draw idle");
         let idle: String = terminal
             .backend()
@@ -320,7 +383,7 @@ mod tests {
             .staged_orders
             .insert("L1".to_owned(), vec!["R2".to_owned(), "R1".to_owned()]);
         terminal
-            .draw(|f| render(f, f.area(), &state))
+            .draw(|f| render(f, f.area(), &state, &crate::ui::theme::palette(state.theme)))
             .expect("draw both");
         let both: String = terminal
             .backend()
@@ -336,7 +399,7 @@ mod tests {
         let narrow_backend = TestBackend::new(80, 1);
         let mut narrow_term = Terminal::new(narrow_backend).expect("narrow backend");
         narrow_term
-            .draw(|f| render(f, f.area(), &state))
+            .draw(|f| render(f, f.area(), &state, &crate::ui::theme::palette(state.theme)))
             .expect("draw narrow");
     }
 }

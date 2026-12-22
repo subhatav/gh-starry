@@ -7,39 +7,40 @@ use ratatui::widgets::{
 
 use super::{compute_modal_rect, compute_paragraph_modal_dims, render_paragraph_modal};
 use crate::app::TriState;
-use crate::ui::theme;
+use crate::ui::theme::ThemePalette;
 
 pub(super) fn render_manage_lists(
     frame: &mut Frame,
     target_count: usize,
     entries: &[crate::app::ListCheckbox],
     selected: usize,
+    palette: &ThemePalette,
 ) {
     let title = format!(" Manage Lists ({target_count} repo(s)) ");
     if entries.is_empty() {
         let lines = vec![
             Line::from(Span::styled(
                 "No Star Lists yet. Press 'n' in Lists pane to create one.",
-                theme::muted(),
+                palette.muted(),
             )),
             Line::from(""),
             Line::from(vec![
-                Span::styled("[Esc/q] ", theme::key_hint()),
+                Span::styled("[Esc/q] ", palette.key_hint()),
                 Span::raw("Close"),
             ]),
         ];
-        render_paragraph_modal(frame, &title, lines, theme::modal_border());
+        render_paragraph_modal(frame, &title, lines, palette.modal_border(), palette);
         return;
     }
 
     let hints_line = Line::from(vec![
-        Span::styled("[j/k] ", theme::key_hint()),
+        Span::styled("[j/k] ", palette.key_hint()),
         Span::raw("Nav  "),
-        Span::styled("[Space] ", theme::key_hint()),
+        Span::styled("[Space] ", palette.key_hint()),
         Span::raw("Toggle  "),
-        Span::styled("[Enter] ", theme::key_hint()),
+        Span::styled("[Enter] ", palette.key_hint()),
         Span::raw("Save  "),
-        Span::styled("[Esc] ", theme::key_hint()),
+        Span::styled("[Esc] ", palette.key_hint()),
         Span::raw("Cancel"),
     ]);
     let longest_item = entries
@@ -62,14 +63,16 @@ pub(super) fn render_manage_lists(
         .title(title)
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .border_style(theme::modal_border());
+        .border_style(palette.modal_border())
+        .padding(ratatui::widgets::Padding::horizontal(1))
+        .style(palette.surface_elevated_style());
+    let inner = outer.inner(dims.rect);
     frame.render_widget(outer, dims.rect);
 
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([Constraint::Min(1), Constraint::Length(1)])
-        .margin(1)
-        .split(dims.rect);
+        .split(inner);
 
     let items: Vec<ListItem> = entries
         .iter()
@@ -87,7 +90,7 @@ pub(super) fn render_manage_lists(
     list_state.select(Some(selected));
 
     let list = List::new(items)
-        .highlight_style(theme::highlight_focused())
+        .highlight_style(palette.highlight_focused())
         .highlight_symbol("▸ ");
     frame.render_stateful_widget(list, chunks[0], &mut list_state);
     frame.render_widget(Paragraph::new(hints_line), chunks[1]);
@@ -99,33 +102,41 @@ pub(super) fn render_export(
     format: crate::export::ExportFormat,
     path: &str,
     validation_error: Option<&str>,
+    palette: &ThemePalette,
 ) {
     let mut lines = vec![
         Line::from(vec![
-            Span::styled("Scope  [Tab]:    ", theme::muted()),
+            Span::styled("Scope  [Tab]:    ", palette.muted()),
             Span::raw(scope.label()),
         ]),
         Line::from(vec![
-            Span::styled("Format [Up/Dn]:  ", theme::muted()),
+            Span::styled("Format [Up/Dn]:  ", palette.muted()),
             Span::raw(format.label()),
         ]),
         Line::from(""),
-        Line::from(Span::styled("Output file path:", theme::muted())),
+        Line::from(Span::styled("Output file path:", palette.muted())),
         Line::from(format!("> {path}_")),
     ];
     if let Some(err) = validation_error {
-        lines.push(Line::from(Span::styled(err, theme::error_style())));
+        lines.push(Line::from(Span::styled(err, palette.error_style())));
     }
     lines.push(Line::from(""));
     lines.push(Line::from(vec![
-        Span::styled("[Enter] ", theme::success_style()),
+        Span::styled("[Enter] ", palette.success_style()),
         Span::raw("Export   "),
-        Span::styled("[Esc] ", theme::key_hint()),
+        Span::styled("[Esc] ", palette.key_hint()),
         Span::raw("Cancel"),
     ]));
-    render_paragraph_modal(frame, " Export Star Lists ", lines, theme::modal_border());
+    render_paragraph_modal(
+        frame,
+        " Export Star Lists ",
+        lines,
+        palette.modal_border(),
+        palette,
+    );
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn render_account_auth(
     frame: &mut Frame,
     viewer_login: Option<&str>,
@@ -134,6 +145,7 @@ pub(super) fn render_account_auth(
     validating: bool,
     dirty_warning: Option<usize>,
     error: Option<&str>,
+    palette: &ThemePalette,
 ) {
     let title = if is_onboarding {
         " Welcome to gh-starry — GitHub Authentication "
@@ -148,47 +160,47 @@ pub(super) fn render_account_auth(
         ));
     } else if let Some(login) = viewer_login {
         lines.push(Line::from(vec![
-            Span::styled("Current account: ", theme::muted()),
-            Span::styled(format!("@{login}"), theme::key_hint()),
+            Span::styled("Current account: ", palette.muted()),
+            Span::styled(format!("@{login}"), palette.key_hint()),
         ]));
     }
     lines.push(Line::from(Span::styled(
         "Paste a GitHub PAT (read:user / user scope) or run `gh auth login`.",
-        theme::muted(),
+        palette.muted(),
     )));
     lines.push(Line::from(Span::styled(
         "Tokens are kept strictly in memory and never written to disk.",
-        theme::muted(),
+        palette.muted(),
     )));
     if let Some(dirty_count) = dirty_warning {
         lines.push(Line::from(Span::styled(
             format!("WARNING: Switching accounts discards {dirty_count} unpushed list order(s)!"),
-            theme::error_style(),
+            palette.error_style(),
         )));
     }
     lines.push(Line::from(""));
-    lines.push(Line::from(Span::styled("GitHub Token:", theme::muted())));
+    lines.push(Line::from(Span::styled("GitHub Token:", palette.muted())));
     lines.push(Line::from(format!("> {masked}_")));
     if validating {
         lines.push(Line::from(Span::styled(
             "Validating token against GitHub GraphQL...",
-            theme::loading_style(),
+            palette.loading_style(),
         )));
     } else if let Some(err) = error {
-        lines.push(Line::from(Span::styled(err, theme::error_style())));
+        lines.push(Line::from(Span::styled(err, palette.error_style())));
     }
     lines.push(Line::from(""));
     let cancel_label = if is_onboarding { "Quit" } else { "Cancel" };
     lines.push(Line::from(vec![
-        Span::styled("[Enter] ", theme::success_style()),
+        Span::styled("[Enter] ", palette.success_style()),
         Span::raw("Validate & Connect   "),
-        Span::styled("[Esc] ", theme::key_hint()),
+        Span::styled("[Esc] ", palette.key_hint()),
         Span::raw(cancel_label),
     ]));
-    render_paragraph_modal(frame, title, lines, theme::modal_border());
+    render_paragraph_modal(frame, title, lines, palette.modal_border(), palette);
 }
 
-#[allow(clippy::too_many_lines)]
+#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
 pub(super) fn render_list_form_modal(
     frame: &mut Frame,
     mode: &crate::app::ListFormMode,
@@ -197,6 +209,7 @@ pub(super) fn render_list_form_modal(
     is_private: bool,
     focused_field: crate::app::ListFormField,
     validation_error: Option<&str>,
+    palette: &ThemePalette,
 ) {
     let (title, header_line, submit_label) = match mode {
         crate::app::ListFormMode::Create => (
@@ -215,7 +228,7 @@ pub(super) fn render_list_form_modal(
     let privacy_focused = focused_field == crate::app::ListFormField::Privacy;
 
     let mut lines = vec![
-        Line::from(Span::styled(header_line, theme::muted())),
+        Line::from(Span::styled(header_line, palette.muted())),
         Line::from(""),
         Line::from(vec![
             Span::styled(
@@ -225,13 +238,13 @@ pub(super) fn render_list_form_modal(
                     "  Name:        "
                 },
                 if name_focused {
-                    theme::key_hint()
+                    palette.key_hint()
                 } else {
-                    theme::section_label()
+                    palette.section_label()
                 },
             ),
             Span::raw(name),
-            Span::styled(if name_focused { "_" } else { "" }, theme::key_hint()),
+            Span::styled(if name_focused { "_" } else { "" }, palette.key_hint()),
         ]),
         Line::from(vec![
             Span::styled(
@@ -241,13 +254,13 @@ pub(super) fn render_list_form_modal(
                     "  Description: "
                 },
                 if desc_focused {
-                    theme::key_hint()
+                    palette.key_hint()
                 } else {
-                    theme::section_label()
+                    palette.section_label()
                 },
             ),
             Span::raw(description),
-            Span::styled(if desc_focused { "_" } else { "" }, theme::key_hint()),
+            Span::styled(if desc_focused { "_" } else { "" }, palette.key_hint()),
         ]),
         Line::from(vec![
             Span::styled(
@@ -257,9 +270,9 @@ pub(super) fn render_list_form_modal(
                     "  Visibility:  "
                 },
                 if privacy_focused {
-                    theme::key_hint()
+                    palette.key_hint()
                 } else {
-                    theme::section_label()
+                    palette.section_label()
                 },
             ),
             Span::styled(
@@ -269,9 +282,9 @@ pub(super) fn render_list_form_modal(
                     "[ ] Public"
                 },
                 if privacy_focused {
-                    theme::highlight_focused()
+                    palette.highlight_focused()
                 } else {
-                    theme::header_user()
+                    palette.header_user()
                 },
             ),
         ]),
@@ -279,11 +292,11 @@ pub(super) fn render_list_form_modal(
     ];
 
     if let Some(err) = validation_error {
-        lines.push(Line::from(Span::styled(err, theme::error_style())));
+        lines.push(Line::from(Span::styled(err, palette.error_style())));
     }
     lines.push(Line::from(Span::styled(
         format!("Tab/↑↓: Field · Space: Toggle Privacy · Enter: {submit_label} · Esc: Cancel"),
-        theme::muted(),
+        palette.muted(),
     )));
 
     let dims = compute_paragraph_modal_dims(title, &lines, frame.area());
@@ -293,7 +306,8 @@ pub(super) fn render_list_form_modal(
             .title(title)
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
-            .border_style(theme::modal_border()),
+            .border_style(palette.modal_border())
+            .style(palette.surface_elevated_style()),
     );
     frame.render_widget(widget, dims.rect);
 }

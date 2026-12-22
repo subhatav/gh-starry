@@ -2,7 +2,7 @@ use ratatui::Frame;
 use ratatui::text::{Line, Span};
 
 use super::render_scrollable_modal;
-use crate::ui::theme;
+use crate::ui::theme::{self, ThemePalette};
 
 struct HelpEntry {
     keys: &'static str,
@@ -98,6 +98,10 @@ const HELP_SECTIONS: &[HelpSection] = &[
                 description: "Switch GitHub Account / Token (in-memory)",
             },
             HelpEntry {
+                keys: "t",
+                description: "Open Theme Picker (GitHub / GruvBox)",
+            },
+            HelpEntry {
                 keys: "e / o / r / ? / q",
                 description: "Export / Open browser / Sync / Help / Quit",
             },
@@ -105,7 +109,7 @@ const HELP_SECTIONS: &[HelpSection] = &[
     },
 ];
 
-pub(super) fn build_help_lines() -> Vec<Line<'static>> {
+pub(super) fn build_help_lines(palette: &ThemePalette) -> Vec<Line<'static>> {
     const INDENT: &str = "  ";
     const GUTTER: usize = 2;
 
@@ -123,14 +127,14 @@ pub(super) fn build_help_lines() -> Vec<Line<'static>> {
         }
         lines.push(Line::from(Span::styled(
             section.title,
-            theme::modal_border(),
+            palette.modal_border(),
         )));
         for entry in section.entries {
             let key_width = Span::raw(entry.keys).width();
             let pad = max_key_width.saturating_sub(key_width) + GUTTER;
             lines.push(Line::from(vec![
                 Span::raw(INDENT),
-                Span::styled(entry.keys, theme::key_hint()),
+                Span::styled(entry.keys, palette.key_hint()),
                 Span::raw(" ".repeat(pad)),
                 Span::raw(entry.description),
             ]));
@@ -139,12 +143,12 @@ pub(super) fn build_help_lines() -> Vec<Line<'static>> {
     lines
 }
 
-pub(super) fn render_help_modal(frame: &mut Frame, scroll: u16) {
-    let lines = build_help_lines();
+pub(super) fn render_help_modal(frame: &mut Frame, scroll: u16, palette: &ThemePalette) {
+    let lines = build_help_lines(palette);
     let footer = Line::from(vec![
-        Span::styled("[j/k] ", theme::key_hint()),
+        Span::styled("[j/k] ", palette.key_hint()),
         Span::raw("Scroll  "),
-        Span::styled("[?/Esc/q] ", theme::key_hint()),
+        Span::styled("[?/Esc/q] ", palette.key_hint()),
         Span::raw("Close"),
     ]);
     render_scrollable_modal(
@@ -153,6 +157,7 @@ pub(super) fn render_help_modal(frame: &mut Frame, scroll: u16) {
         lines,
         scroll,
         Some(footer),
-        theme::modal_border(),
+        palette.modal_border(),
+        palette,
     );
 }
