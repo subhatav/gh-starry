@@ -1,9 +1,9 @@
 use ratatui::Frame;
-use ratatui::layout::{Alignment, Constraint, Rect};
-use ratatui::text::{Line, Span};
+use ratatui::layout::{Constraint, Rect};
+use ratatui::text::Line;
 use ratatui::widgets::{Cell, Paragraph, Row, Table, TableState};
 
-use crate::app::{AppState, PaneFocus, SidebarEntry, SyncStatus};
+use crate::app::{AppState, PaneFocus, SidebarEntry};
 use crate::domain::{Repository, compute_pagination, format_page_indicator};
 use crate::ui::theme;
 
@@ -45,50 +45,31 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState, visible: &[&Repos
 
     let visible_rows = usize::from(area.height.saturating_sub(3)).max(1);
     let page_info = compute_pagination(visible.len(), state.selected_repo, visible_rows);
+    let joined_badges = bottom_badges.join(" ");
+    let badge_width = if joined_badges.is_empty() {
+        0
+    } else {
+        joined_badges.chars().count().saturating_add(2)
+    };
     let available_right = usize::from(area.width)
-        .saturating_sub(active_title.chars().count())
+        .saturating_sub(badge_width)
         .saturating_sub(4);
 
     let mut block = theme::rounded_block(&active_title, focused);
-    if let Some(indicator) = format_page_indicator(&page_info, available_right) {
-        block = block.title_top(Line::from(format!(" {indicator} ")).right_aligned());
+    if !joined_badges.is_empty() {
+        block = block.title_bottom(Line::from(format!(" {joined_badges} ")).left_aligned());
     }
-    if !bottom_badges.is_empty() {
-        let joined = bottom_badges.join(" ");
-        block = block.title_bottom(Line::from(format!(" {joined} ")).left_aligned());
+    if let Some(indicator) = format_page_indicator(&page_info, available_right) {
+        block = block.title_bottom(Line::from(format!(" {indicator} ")).right_aligned());
     }
 
-    if state.sync_status == SyncStatus::Loading && !state.has_synced_once && visible.is_empty() {
-        let spinner = state.spinner_glyph();
-        let summary = state.sync_progress.as_ref().map_or_else(
-            || "Connecting to GitHub...".to_owned(),
-            crate::domain::SyncProgress::format_summary,
-        );
-        let lines = vec![
-            Line::from(""),
-            Line::from(Span::styled(
-                format!("{spinner} {summary}"),
-                theme::loading_style(),
-            )),
-            Line::from(Span::styled(
-                "Press q or Ctrl+C at any time to quit",
-                theme::muted(),
-            )),
-        ];
-        let loading = Paragraph::new(lines)
-            .alignment(Alignment::Center)
-            .block(block);
-        frame.render_widget(loading, area);
+    if state.is_first_load_syncing() {
+        frame.render_widget(block, area);
         return;
     }
 
     if visible.is_empty() {
-        let message = if state.sync_status == SyncStatus::Loading {
-            "Syncing starred repositories from GitHub.com..."
-        } else {
-            "No repositories in this view."
-        };
-        let empty = Paragraph::new(message)
+        let empty = Paragraph::new("No repositories in this view.")
             .style(theme::muted())
             .wrap(ratatui::widgets::Wrap { trim: true })
             .block(block.padding(ratatui::widgets::Padding::horizontal(1)));
@@ -172,6 +153,7 @@ mod tests {
     use ratatui::backend::TestBackend;
 
     use super::*;
+    use crate::app::SyncStatus;
     use crate::domain::{Repository, SyncPhase, SyncProgress};
 
     fn buffer_text(terminal: &Terminal<TestBackend>) -> String {
@@ -218,7 +200,8 @@ mod tests {
             .draw(|f| render(f, f.area(), &state, &state.visible_repos()))
             .expect("draw loading");
         let loading_text = buffer_text(&terminal);
-        assert!(loading_text.contains("Syncing Star Lists... 3/10"));
+        assert!(!loading_text.contains("Syncing Star Lists"));
+        assert!(!loading_text.contains("No repositories in this view."));
 
         // After first sync, manual refresh preserves existing repos
         state.has_synced_once = true;
@@ -244,8 +227,11 @@ mod tests {
         terminal
             .draw(|f| render(f, f.area(), &state, &state.visible_repos()))
             .expect("draw repos");
+        let top = row_text(&terminal, 0);
+        let bottom = row_text(&terminal, 12);
         let text = buffer_text(&terminal);
-        assert!(text.contains("Page 2/3 · 11-20 of 30"));
+        assert!(!top.contains("Page"));
+        assert!(bottom.contains("Page 2/3 · 11-20 of 30"));
         assert!(text.contains("org/repo-11"));
         assert!(!text.contains("org/repo-1 "));
     }
