@@ -1,5 +1,7 @@
 use crate::app::action::Effect;
-use crate::app::state::{AppState, ListCheckbox, ModalState, PushProgress, Toast, TriState};
+use crate::app::state::{
+    AppState, ListCheckbox, ListFormField, ListFormMode, ModalState, PushProgress, Toast, TriState,
+};
 use crate::domain::{SortMode, sort_repo_ids};
 use crate::export::{
     ExportFormat, ExportRepo, ExportScope, ExportSection, export_json, export_markdown,
@@ -78,11 +80,7 @@ pub(super) fn open_manage_lists_modal(state: &mut AppState) {
 
 pub(super) fn handle_modal_char(state: &mut AppState, ch: char) {
     match &mut state.modal {
-        ModalState::CreateList {
-            name,
-            validation_error,
-        }
-        | ModalState::Export {
+        ModalState::Export {
             path: name,
             validation_error,
             ..
@@ -96,22 +94,22 @@ pub(super) fn handle_modal_char(state: &mut AppState, ch: char) {
             name.push(ch);
             *validation_error = None;
         }
-        ModalState::EditList {
+        ModalState::ListForm {
             name,
             description,
             focused_field,
             validation_error,
             ..
         } => match focused_field {
-            crate::app::EditListField::Name => {
+            ListFormField::Name => {
                 name.push(ch);
                 *validation_error = None;
             }
-            crate::app::EditListField::Description => {
+            ListFormField::Description => {
                 description.push(ch);
                 *validation_error = None;
             }
-            crate::app::EditListField::Privacy => {}
+            ListFormField::Privacy => {}
         },
         _ => {}
     }
@@ -119,11 +117,7 @@ pub(super) fn handle_modal_char(state: &mut AppState, ch: char) {
 
 pub(super) fn handle_modal_backspace(state: &mut AppState) {
     match &mut state.modal {
-        ModalState::CreateList {
-            name,
-            validation_error,
-        }
-        | ModalState::Export {
+        ModalState::Export {
             path: name,
             validation_error,
             ..
@@ -137,22 +131,22 @@ pub(super) fn handle_modal_backspace(state: &mut AppState) {
             name.pop();
             *validation_error = None;
         }
-        ModalState::EditList {
+        ModalState::ListForm {
             name,
             description,
             focused_field,
             validation_error,
             ..
         } => match focused_field {
-            crate::app::EditListField::Name => {
+            ListFormField::Name => {
                 name.pop();
                 *validation_error = None;
             }
-            crate::app::EditListField::Description => {
+            ListFormField::Description => {
                 description.pop();
                 *validation_error = None;
             }
-            crate::app::EditListField::Privacy => {}
+            ListFormField::Privacy => {}
         },
         _ => {}
     }
@@ -161,25 +155,12 @@ pub(super) fn handle_modal_backspace(state: &mut AppState) {
 #[allow(clippy::too_many_lines)]
 pub(super) fn handle_modal_confirm(state: &mut AppState) -> Vec<Effect> {
     match std::mem::take(&mut state.modal) {
-        ModalState::None | ModalState::Help { .. } | ModalState::RepoDetail { .. } => Vec::new(),
-        ModalState::CreateList { name, .. } => {
-            let trimmed = name.trim().to_owned();
-            if trimmed.is_empty() {
-                state.modal = ModalState::CreateList {
-                    name,
-                    validation_error: Some("List name cannot be empty.".to_owned()),
-                };
-                return Vec::new();
-            }
-            state.mutation_in_flight = true;
-            state.toast = Some(Toast::info(format!("Creating list \"{trimmed}\"...")));
-            vec![Effect::CreateList { name: trimmed }]
-        }
-        ModalState::EditList {
-            list_id,
-            original_name,
-            original_description,
-            original_is_private,
+        ModalState::None
+        | ModalState::Help { .. }
+        | ModalState::ListDetail { .. }
+        | ModalState::RepoDetail { .. } => Vec::new(),
+        ModalState::ListForm {
+            mode,
             name,
             description,
             is_private,
@@ -188,11 +169,8 @@ pub(super) fn handle_modal_confirm(state: &mut AppState) -> Vec<Effect> {
         } => {
             let trimmed_name = name.trim().to_owned();
             if trimmed_name.is_empty() {
-                state.modal = ModalState::EditList {
-                    list_id,
-                    original_name,
-                    original_description,
-                    original_is_private,
+                state.modal = ModalState::ListForm {
+                    mode,
                     name,
                     description,
                     is_private,
@@ -202,25 +180,43 @@ pub(super) fn handle_modal_confirm(state: &mut AppState) -> Vec<Effect> {
                 return Vec::new();
             }
             let trimmed_desc = description.trim().to_owned();
-            if trimmed_name == original_name
-                && trimmed_desc == original_description
-                && is_private == original_is_private
-            {
-                return Vec::new();
-            }
             let description_opt = if trimmed_desc.is_empty() {
                 None
             } else {
-                Some(trimmed_desc)
+                Some(trimmed_desc.clone())
             };
-            state.mutation_in_flight = true;
-            state.toast = Some(Toast::info(format!("Updating list \"{trimmed_name}\"...")));
-            vec![Effect::UpdateList {
-                list_id,
-                name: trimmed_name,
-                description: description_opt,
-                is_private,
-            }]
+            match mode {
+                ListFormMode::Create => {
+                    state.mutation_in_flight = true;
+                    state.toast = Some(Toast::info(format!("Creating list \"{trimmed_name}\"...")));
+                    vec![Effect::CreateList {
+                        name: trimmed_name,
+                        description: description_opt,
+                        is_private,
+                    }]
+                }
+                ListFormMode::Edit {
+                    list_id,
+                    original_name,
+                    original_description,
+                    original_is_private,
+                } => {
+                    if trimmed_name == original_name
+                        && trimmed_desc == original_description
+                        && is_private == original_is_private
+                    {
+                        return Vec::new();
+                    }
+                    state.mutation_in_flight = true;
+                    state.toast = Some(Toast::info(format!("Updating list \"{trimmed_name}\"...")));
+                    vec![Effect::UpdateList {
+                        list_id,
+                        name: trimmed_name,
+                        description: description_opt,
+                        is_private,
+                    }]
+                }
+            }
         }
         ModalState::ConfirmDeleteList {
             list_id, list_name, ..

@@ -146,28 +146,17 @@ fn compute_paragraph_modal_dims(
 pub fn render(frame: &mut Frame, state: &AppState) {
     match &state.modal {
         ModalState::None => {}
-        ModalState::CreateList {
-            name,
-            validation_error,
-        } => render_text_input_modal(
-            frame,
-            " Create Star List ",
-            "List name:",
-            name,
-            validation_error.as_deref(),
-        ),
-        ModalState::EditList {
-            original_name,
+        ModalState::ListForm {
+            mode,
             name,
             description,
             is_private,
             focused_field,
             validation_error,
-            ..
         } => {
-            render_edit_list_modal(
+            render_list_form_modal(
                 frame,
-                original_name,
+                mode,
                 name,
                 description,
                 *is_private,
@@ -175,6 +164,7 @@ pub fn render(frame: &mut Frame, state: &AppState) {
                 validation_error.as_deref(),
             );
         }
+        ModalState::ListDetail { scroll } => render_list_detail(frame, state, *scroll),
         ModalState::ConfirmDeleteList {
             list_name,
             repo_count,
@@ -215,7 +205,11 @@ pub fn render(frame: &mut Frame, state: &AppState) {
             *dirty_warning,
             error.as_deref(),
         ),
-        ModalState::RepoDetail { scroll } => render_repo_detail(frame, state, *scroll),
+        ModalState::RepoDetail {
+            scroll,
+            width_pct,
+            height_pct,
+        } => render_repo_detail(frame, state, *scroll, *width_pct, *height_pct),
         ModalState::Help { scroll } => render_help_modal(frame, *scroll),
     }
 }
@@ -605,7 +599,8 @@ fn render_help_modal(frame: &mut Frame, scroll: u16) {
         Line::from("  PgUp / PgDn, Ctrl+u / Ctrl+d  Jump up / down one visible page"),
         Line::from("  Tab, h/l        Switch focus between Lists & Repos"),
         Line::from("  [ / ]           Shrink / widen left sidebar split"),
-        Line::from("  Enter / i       Open Repo Detail modal (scrollable)"),
+        Line::from("  Enter / i       Open List Details (Lists) or Repo Details (Repos)"),
+        Line::from("  [/], -/+, 0     Resize / reset Repo Details modal width & height"),
         Line::from("  /               Fuzzy filter (name, desc, topics, lang)"),
         Line::from("  Esc             Clear filter or multi-select"),
         Line::from(""),
@@ -653,25 +648,34 @@ fn render_help_modal(frame: &mut Frame, scroll: u16) {
     frame.render_widget(widget, dims.rect);
 }
 
-fn render_edit_list_modal(
+#[allow(clippy::too_many_lines)]
+fn render_list_form_modal(
     frame: &mut Frame,
-    original_name: &str,
+    mode: &crate::app::ListFormMode,
     name: &str,
     description: &str,
     is_private: bool,
-    focused_field: crate::app::EditListField,
+    focused_field: crate::app::ListFormField,
     validation_error: Option<&str>,
 ) {
-    let title = " Edit Star List ";
-    let name_focused = focused_field == crate::app::EditListField::Name;
-    let desc_focused = focused_field == crate::app::EditListField::Description;
-    let privacy_focused = focused_field == crate::app::EditListField::Privacy;
+    let (title, header_line, submit_label) = match mode {
+        crate::app::ListFormMode::Create => (
+            " Create Star List ",
+            "Create a new GitHub Star List".to_owned(),
+            "Create",
+        ),
+        crate::app::ListFormMode::Edit { original_name, .. } => (
+            " Edit Star List ",
+            format!("Editing \"{original_name}\""),
+            "Save",
+        ),
+    };
+    let name_focused = focused_field == crate::app::ListFormField::Name;
+    let desc_focused = focused_field == crate::app::ListFormField::Description;
+    let privacy_focused = focused_field == crate::app::ListFormField::Privacy;
 
     let mut lines = vec![
-        Line::from(Span::styled(
-            format!("Editing \"{original_name}\""),
-            theme::muted(),
-        )),
+        Line::from(Span::styled(header_line, theme::muted())),
         Line::from(""),
         Line::from(vec![
             Span::styled(
@@ -738,7 +742,7 @@ fn render_edit_list_modal(
         lines.push(Line::from(Span::styled(err, theme::error_style())));
     }
     lines.push(Line::from(Span::styled(
-        "Tab/↑↓: Field · Space: Toggle Privacy · Enter: Save · Esc: Cancel",
+        format!("Tab/↑↓: Field · Space: Toggle Privacy · Enter: {submit_label} · Esc: Cancel"),
         theme::muted(),
     )));
 
@@ -754,59 +758,122 @@ fn render_edit_list_modal(
     frame.render_widget(widget, dims.rect);
 }
 
-fn render_text_input_modal(
-    frame: &mut Frame,
-    title: &str,
-    prompt: &str,
-    value: &str,
-    validation_error: Option<&str>,
-) {
-    let mut lines = vec![
-        Line::from(Span::styled(prompt, theme::muted())),
-        Line::from(format!("> {value}_")),
-    ];
-    if let Some(err) = validation_error {
-        lines.push(Line::from(Span::styled(err, theme::error_style())));
+fn render_list_detail(frame: &mut Frame, state: &AppState, scroll: u16) {
+    let (name, description, privacy_label, repo_count) = match state.active_sidebar_entry() {
+        crate::app::SidebarEntry::AllStars => (
+            "All Starred",
+            "All your starred GitHub repositories",
+            None,
+            state.repos.len(),
+        ),
+        crate::app::SidebarEntry::Uncategorized => (
+            "Uncategorized",
+            "Starred repositories not assigned to any Star List",
+            None,
+            state.repos.iter().filter(|r| r.list_ids.is_empty()).count(),
+        ),
+        crate::app::SidebarEntry::List(idx) => {
+            let Some(list) = state.lists.get(idx) else {
+                return;
+            };
+            let desc = list
+                .description
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .unwrap_or("No description");
+            let privacy = if list.is_private { "Private" } else { "Public" };
+            (list.name.as_str(), desc, Some(privacy), list.repo_ids.len())
+        }
+    };
+
+    let mut badge_spans = vec![Span::styled(
+        format!(" Repos: {repo_count} "),
+        theme::badge_stars(),
+    )];
+    if let Some(privacy) = privacy_label {
+        badge_spans.push(Span::raw(" "));
+        badge_spans.push(Span::styled(format!(" {privacy} "), theme::badge_list()));
     }
-    lines.push(Line::from(""));
-    lines.push(Line::from(vec![
-        Span::styled("[Enter] ", theme::key_hint()),
-        Span::raw("Confirm   "),
-        Span::styled("[Esc] ", theme::key_hint()),
-        Span::raw("Cancel"),
-    ]));
 
+    let desc_style = if description == "No description" {
+        theme::muted()
+    } else {
+        ratatui::style::Style::default()
+    };
+
+    let lines = vec![
+        Line::from(Span::styled(name, theme::header_title())),
+        Line::from(badge_spans),
+        Line::from(""),
+        Line::from(Span::styled("Description", theme::section_label())),
+        Line::from(Span::styled(description, desc_style)),
+        Line::from(""),
+        Line::from(vec![
+            Span::styled("[j/k] ", theme::key_hint()),
+            Span::raw("Scroll  "),
+            Span::styled("[Esc/q/Enter/i] ", theme::key_hint()),
+            Span::raw("Close"),
+        ]),
+    ];
+
+    let title = " List Details ";
     let dims = compute_paragraph_modal_dims(title, &lines, frame.area());
-    frame.render_widget(Clear, dims.rect);
+    let total_rows = lines_wrapped_height(&lines, dims.inner_width);
+    let max_scroll = total_rows.saturating_sub(dims.inner_height);
+    let clamped_scroll = scroll.min(max_scroll);
 
-    let widget = Paragraph::new(lines).wrap(Wrap { trim: true }).block(
-        Block::default()
-            .title(title)
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .border_style(theme::modal_border()),
-    );
+    frame.render_widget(Clear, dims.rect);
+    let widget = Paragraph::new(lines)
+        .wrap(Wrap { trim: true })
+        .scroll((clamped_scroll, 0))
+        .block(
+            Block::default()
+                .title(title)
+                .borders(Borders::ALL)
+                .border_type(BorderType::Rounded)
+                .border_style(theme::modal_border()),
+        );
     frame.render_widget(widget, dims.rect);
 }
 
-/// Computes a centered Repo Detail modal `Rect` sized proportionally by `size_pct` (50..=95)
-/// relative to `area`, clamped safely so tiny terminals never panic or collapse.
+/// Computes a centered Repo Detail modal `Rect` sized by `width_pct` (35..=95) and optional
+/// `height_pct` (25..=95; `None` = compact content-fit height capped at 65% of terminal height),
+/// clamped safely so tiny terminals never panic or collapse.
 #[must_use]
-pub fn compute_detail_modal_rect(area: Rect, size_pct: u16) -> Rect {
-    let pct = size_pct.clamp(
-        crate::app::state::MIN_DETAIL_MODAL_PCT,
-        crate::app::state::MAX_DETAIL_MODAL_PCT,
+pub fn compute_detail_modal_rect(
+    area: Rect,
+    width_pct: u16,
+    height_pct: Option<u16>,
+    content_rows: u16,
+) -> Rect {
+    let w_pct = width_pct.clamp(
+        crate::app::state::MIN_REPO_DETAIL_WIDTH_PCT,
+        crate::app::state::MAX_REPO_DETAIL_WIDTH_PCT,
     );
-    let raw_w = (u32::from(area.width) * u32::from(pct)) / 100;
-    let raw_h = (u32::from(area.height) * u32::from(pct)) / 100;
-    let min_w = area.width.min(44);
-    let min_h = area.height.min(12);
+    let raw_w = (u32::from(area.width) * u32::from(w_pct)) / 100;
+    let min_w = area.width.min(24);
     let width = u16::try_from(raw_w)
         .unwrap_or(area.width)
         .clamp(min_w, area.width);
-    let height = u16::try_from(raw_h)
-        .unwrap_or(area.height)
-        .clamp(min_h, area.height);
+
+    let min_h = area.height.min(10);
+    let height = if let Some(h_pct) = height_pct {
+        let clamped_h_pct = h_pct.clamp(
+            crate::app::state::MIN_REPO_DETAIL_HEIGHT_PCT,
+            crate::app::state::MAX_REPO_DETAIL_HEIGHT_PCT,
+        );
+        let raw_h = (u32::from(area.height) * u32::from(clamped_h_pct)) / 100;
+        u16::try_from(raw_h)
+            .unwrap_or(area.height)
+            .clamp(min_h, area.height)
+    } else {
+        let raw_max_h = (u32::from(area.height) * 65) / 100;
+        let max_default_h = u16::try_from(raw_max_h)
+            .unwrap_or(area.height)
+            .clamp(min_h, area.height);
+        content_rows.saturating_add(3).clamp(min_h, max_default_h)
+    };
+
     let x = area.x.saturating_add(area.width.saturating_sub(width) / 2);
     let y = area
         .y
@@ -861,17 +928,6 @@ fn build_repo_detail_lines<'a>(
     }
     lines.push(Line::from(list_spans));
 
-    if !repo.topics.is_empty() {
-        let mut topic_spans = vec![Span::styled("Topics: ", theme::section_label())];
-        for (idx, topic) in repo.topics.iter().enumerate() {
-            if idx > 0 {
-                topic_spans.push(Span::raw(" "));
-            }
-            topic_spans.push(Span::styled(format!(" #{topic} "), theme::badge_topic()));
-        }
-        lines.push(Line::from(topic_spans));
-    }
-
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
         "Description",
@@ -881,7 +937,13 @@ fn build_repo_detail_lines<'a>(
     lines
 }
 
-fn render_repo_detail(frame: &mut Frame, state: &AppState, scroll: u16) {
+fn render_repo_detail(
+    frame: &mut Frame,
+    state: &AppState,
+    scroll: u16,
+    width_pct: u16,
+    height_pct: Option<u16>,
+) {
     let Some(repo) = state.selected_repository() else {
         return;
     };
@@ -889,14 +951,20 @@ fn render_repo_detail(frame: &mut Frame, state: &AppState, scroll: u16) {
     let list_names = state.list_names_for_repo(repo);
     let lines = build_repo_detail_lines(repo, &list_names);
 
-    let rect = compute_detail_modal_rect(frame.area(), state.detail_modal_size_pct);
-    let inner_width = rect.width.saturating_sub(2).max(1);
+    let probe_rect = compute_detail_modal_rect(frame.area(), width_pct, height_pct, 1);
+    let probe_inner_w = probe_rect.width.saturating_sub(2).max(1);
+    let total_rows = lines_wrapped_height(&lines, probe_inner_w);
+    let rect = compute_detail_modal_rect(frame.area(), width_pct, height_pct, total_rows);
+
     // Reserve 2 rows for borders + 1 row for pinned footer
     let body_height = rect.height.saturating_sub(3).max(1);
-    let total_rows = lines_wrapped_height(&lines, inner_width);
     let max_scroll = total_rows.saturating_sub(body_height);
     let clamped_scroll = scroll.min(max_scroll);
 
+    let size_label = match height_pct {
+        Some(h) => format!("{width_pct}%×{h}%"),
+        None => format!("{width_pct}%×fit"),
+    };
     let scroll_cue = if max_scroll > 0 {
         let up = if clamped_scroll > 0 { "↑" } else { " " };
         let down = if clamped_scroll < max_scroll {
@@ -905,13 +973,12 @@ fn render_repo_detail(frame: &mut Frame, state: &AppState, scroll: u16) {
             " "
         };
         format!(
-            " {up}{down} {}/{} · {}% ",
+            " {up}{down} {}/{} · {size_label} ",
             clamped_scroll.saturating_add(1),
             max_scroll.saturating_add(1),
-            state.detail_modal_size_pct
         )
     } else {
-        format!(" {}% ", state.detail_modal_size_pct)
+        format!(" {size_label} ")
     };
 
     let block = Block::default()
@@ -936,11 +1003,15 @@ fn render_repo_detail(frame: &mut Frame, state: &AppState, scroll: u16) {
     frame.render_widget(body, chunks[0]);
 
     let footer = Paragraph::new(Line::from(vec![
-        Span::styled("[j/k/PgUp/PgDn] ", theme::key_hint()),
+        Span::styled("[j/k] ", theme::key_hint()),
         Span::raw("Scroll  "),
-        Span::styled("[+/-/0] ", theme::key_hint()),
-        Span::raw("Resize  "),
-        Span::styled("[Esc/q/Enter/i] ", theme::key_hint()),
+        Span::styled("[ / ] ", theme::key_hint()),
+        Span::raw("Width  "),
+        Span::styled("[-/+] ", theme::key_hint()),
+        Span::raw("Height  "),
+        Span::styled("[0] ", theme::key_hint()),
+        Span::raw("Reset  "),
+        Span::styled("[Esc/q] ", theme::key_hint()),
         Span::raw("Close"),
     ]));
     frame.render_widget(footer, chunks[1]);
@@ -1009,7 +1080,11 @@ mod tests {
             starred_at: "2026-12-20T00:00:00Z".to_owned(),
             list_ids: vec!["L1".to_owned()],
         });
-        state.modal = ModalState::RepoDetail { scroll: 0 };
+        state.modal = ModalState::RepoDetail {
+            scroll: 0,
+            width_pct: crate::app::state::DEFAULT_REPO_DETAIL_WIDTH_PCT,
+            height_pct: None,
+        };
 
         let backend = TestBackend::new(90, 26);
         let mut terminal = Terminal::new(backend).expect("test backend");
@@ -1020,10 +1095,95 @@ mod tests {
         assert!(text.contains("ratatui/ratatui"));
         assert!(text.contains("12345"));
         assert!(text.contains("Rust"));
-        assert!(text.contains("#tui"));
-        assert!(text.contains("#terminal"));
+        assert!(!text.contains("#tui"));
+        assert!(!text.contains("#terminal"));
         assert!(text.contains("https://github.com/ratatui/ratatui"));
-        assert!(text.contains("[+/-/0]"));
+        assert!(text.contains("[-/+]"));
+        assert!(text.contains("[ / ]"));
+    }
+
+    #[test]
+    fn repo_detail_modal_clamps_safely_on_tiny_and_large_terminals() {
+        let tiny = Rect::new(0, 0, 40, 12);
+        let rect_tiny = compute_detail_modal_rect(tiny, 58, None, 8);
+        assert!(rect_tiny.width <= tiny.width);
+        assert!(rect_tiny.height <= tiny.height);
+        assert!(rect_tiny.x + rect_tiny.width <= tiny.width);
+        assert!(rect_tiny.y + rect_tiny.height <= tiny.height);
+
+        let large = Rect::new(0, 0, 200, 60);
+        let rect_default = compute_detail_modal_rect(large, 58, None, 8);
+        assert_eq!(rect_default.width, 116); // 58% of 200
+        assert_eq!(rect_default.height, 11); // 8 + 3 content-fit
+
+        let rect_max = compute_detail_modal_rect(large, 150, Some(150), 8);
+        assert!(rect_max.width <= large.width);
+        assert!(rect_max.height <= large.height);
+    }
+
+    #[test]
+    fn list_detail_modal_renders_star_list_and_all_starred() {
+        let mut state = AppState::new();
+        state.lists.push(StarList {
+            id: "L1".to_owned(),
+            name: "Rust TUI".to_owned(),
+            description: Some("Terminal UI crates in Rust".to_owned()),
+            is_private: true,
+            repo_ids: vec!["R1".to_owned()],
+        });
+        state.repos.push(Repository {
+            id: "R1".to_owned(),
+            name_with_owner: "ratatui/ratatui".to_owned(),
+            description: None,
+            url: "https://github.com/ratatui/ratatui".to_owned(),
+            stargazer_count: 10,
+            primary_language: None,
+            topics: Vec::new(),
+            updated_at: String::new(),
+            starred_at: String::new(),
+            list_ids: vec!["L1".to_owned()],
+        });
+
+        // Virtual All Starred (sidebar index 0)
+        state.selected_sidebar = 0;
+        state.modal = ModalState::ListDetail { scroll: 0 };
+        let backend = TestBackend::new(80, 24);
+        let mut terminal = Terminal::new(backend).expect("test backend");
+        terminal.draw(|f| render(f, &state)).expect("draw");
+        let text = buffer_text(&terminal);
+        assert!(text.contains("List Details"));
+        assert!(text.contains("All Starred"));
+        assert!(text.contains("All your starred GitHub repositories"));
+        assert!(text.contains("Repos: 1"));
+
+        // User Star List (sidebar index 2)
+        state.selected_sidebar = 2;
+        terminal.draw(|f| render(f, &state)).expect("draw");
+        let text = buffer_text(&terminal);
+        assert!(text.contains("Rust TUI"));
+        assert!(text.contains("Terminal UI crates in Rust"));
+        assert!(text.contains("Private"));
+    }
+
+    #[test]
+    fn unified_list_form_renders_create_and_edit_modes() {
+        let mut state = AppState::new();
+        state.modal = ModalState::ListForm {
+            mode: crate::app::ListFormMode::Create,
+            name: "Tools".to_owned(),
+            description: "Handy CLI".to_owned(),
+            is_private: false,
+            focused_field: crate::app::ListFormField::Name,
+            validation_error: None,
+        };
+        let backend = TestBackend::new(80, 24);
+        let mut terminal = Terminal::new(backend).expect("test backend");
+        terminal.draw(|f| render(f, &state)).expect("draw");
+        let text = buffer_text(&terminal);
+        assert!(text.contains("Create Star List"));
+        assert!(text.contains("Tools"));
+        assert!(text.contains("Handy CLI"));
+        assert!(text.contains("[ ] Public"));
     }
 
     #[test]
