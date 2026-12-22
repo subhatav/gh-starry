@@ -299,7 +299,7 @@ impl GitHubClient {
                     description: edge.node.description,
                     stargazer_count: edge.node.stargazer_count,
                     primary_language: edge.node.primary_language.map(|lang| lang.name),
-                    updated_at: edge.node.updated_at,
+                    updated_at: resolve_updated_at(edge.node.pushed_at, edge.node.updated_at),
                     starred_at: edge.starred_at,
                     url: edge.node.url,
                     topics: edge
@@ -487,6 +487,10 @@ impl GitHubClient {
     }
 }
 
+fn resolve_updated_at(pushed_at: Option<String>, updated_at: String) -> String {
+    pushed_at.filter(|ts| !ts.is_empty()).unwrap_or(updated_at)
+}
+
 fn map_rate_limit(dto: RateLimitDto) -> RateLimit {
     RateLimit {
         remaining: dto.remaining,
@@ -581,5 +585,62 @@ mod tests {
         assert_eq!(repos[0].list_ids, vec!["L1"]);
         assert_eq!(repos[1].list_ids, vec!["L1", "L2"]);
         assert_eq!(repos[2].list_ids, Vec::<String>::new());
+    }
+
+    #[test]
+    fn resolve_updated_at_prefers_pushed_at_and_falls_back_to_updated_at() {
+        assert_eq!(
+            resolve_updated_at(
+                Some("2024-03-15T10:00:00Z".to_owned()),
+                "2026-12-20T00:00:00Z".to_owned()
+            ),
+            "2024-03-15T10:00:00Z"
+        );
+        assert_eq!(
+            resolve_updated_at(None, "2026-12-20T00:00:00Z".to_owned()),
+            "2026-12-20T00:00:00Z"
+        );
+        assert_eq!(
+            resolve_updated_at(Some(String::new()), "2026-12-20T00:00:00Z".to_owned()),
+            "2026-12-20T00:00:00Z"
+        );
+    }
+
+    #[test]
+    fn repository_node_dto_deserializes_pushed_at_present_and_null() -> Result<(), serde_json::Error>
+    {
+        let with_push: crate::github::queries::RepositoryNodeDto = serde_json::from_value(json!({
+            "id": "R1",
+            "nameWithOwner": "owner/repo",
+            "description": null,
+            "stargazerCount": 42,
+            "pushedAt": "2024-03-15T10:00:00Z",
+            "updatedAt": "2026-12-20T00:00:00Z",
+            "url": "https://github.com/owner/repo",
+            "primaryLanguage": null,
+            "repositoryTopics": null
+        }))?;
+        assert_eq!(
+            resolve_updated_at(with_push.pushed_at, with_push.updated_at),
+            "2024-03-15T10:00:00Z"
+        );
+
+        let empty_repo: crate::github::queries::RepositoryNodeDto =
+            serde_json::from_value(json!({
+                "id": "R2",
+                "nameWithOwner": "owner/empty",
+                "description": null,
+                "stargazerCount": 0,
+                "pushedAt": null,
+                "updatedAt": "2026-12-20T00:00:00Z",
+                "url": "https://github.com/owner/empty",
+                "primaryLanguage": null,
+                "repositoryTopics": null
+            }))?;
+        assert_eq!(
+            resolve_updated_at(empty_repo.pushed_at, empty_repo.updated_at),
+            "2026-12-20T00:00:00Z"
+        );
+        Ok(())
     }
 }
