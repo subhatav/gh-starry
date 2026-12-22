@@ -92,11 +92,6 @@ fn map_modal_key(key: KeyEvent, normalized_code: KeyCode, modal: &ModalState) ->
                 KeyCode::Char('k') | KeyCode::Up => Some(Action::ModalMoveUp),
                 KeyCode::PageDown => Some(Action::ModalPageDown),
                 KeyCode::PageUp => Some(Action::ModalPageUp),
-                KeyCode::Char(']') => Some(Action::ResizeModalWiden),
-                KeyCode::Char('[') => Some(Action::ResizeModalNarrow),
-                KeyCode::Char('+' | '=') => Some(Action::ResizeModalGrowHeight),
-                KeyCode::Char('-') => Some(Action::ResizeModalShrinkHeight),
-                KeyCode::Char('0') => Some(Action::ResizeModalReset),
                 KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q' | 'i') => {
                     Some(Action::ModalCancel)
                 }
@@ -186,6 +181,9 @@ fn map_normal_key(key: KeyEvent, normalized_code: KeyCode, state: &AppState) -> 
         KeyCode::Tab => Some(Action::ToggleFocus),
         KeyCode::Char('[') => Some(Action::ResizeSidebarShrink),
         KeyCode::Char(']') => Some(Action::ResizeSidebarGrow),
+        KeyCode::Char('{') => Some(Action::ResizeDetailPaneShrink),
+        KeyCode::Char('}') => Some(Action::ResizeDetailPaneGrow),
+        KeyCode::Char('|') => Some(Action::ResetPaneSizes),
         KeyCode::Char('i') | KeyCode::Enter if state.focus == PaneFocus::Lists => {
             Some(Action::OpenListDetail)
         }

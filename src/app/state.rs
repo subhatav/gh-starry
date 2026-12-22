@@ -17,20 +17,12 @@ pub const MAX_SIDEBAR_PCT: u16 = 45;
 /// Interactive `[` / `]` resize step in percentage points.
 pub const SIDEBAR_RESIZE_STEP: u16 = 2;
 
-/// Default Repo Detail modal width percentage.
-pub const DEFAULT_REPO_DETAIL_WIDTH_PCT: u16 = 58;
-/// Minimum Repo Detail modal width percentage.
-pub const MIN_REPO_DETAIL_WIDTH_PCT: u16 = 35;
-/// Maximum Repo Detail modal width percentage.
-pub const MAX_REPO_DETAIL_WIDTH_PCT: u16 = 95;
-/// Minimum Repo Detail modal height percentage.
-pub const MIN_REPO_DETAIL_HEIGHT_PCT: u16 = 25;
-/// Maximum Repo Detail modal height percentage.
-pub const MAX_REPO_DETAIL_HEIGHT_PCT: u16 = 95;
-/// Default starting height percentage when user first resizes from content-fit mode.
-pub const DEFAULT_REPO_DETAIL_HEIGHT_PCT: u16 = 55;
-/// Interactive Repo Detail modal resize step in percentage points.
-pub const REPO_DETAIL_RESIZE_STEP_PCT: u16 = 5;
+/// Default bottom Repo Details Pane height in rows (including borders).
+pub const DEFAULT_DETAIL_PANE_HEIGHT: u16 = 5;
+/// Minimum bottom Repo Details Pane height in rows (including borders).
+pub const MIN_DETAIL_PANE_HEIGHT: u16 = 4;
+/// Interactive `{` / `}` resize step in rows for the bottom Repo Details Pane.
+pub const DETAIL_PANE_RESIZE_STEP: u16 = 1;
 
 /// Active pane focus in the 2-pane TUI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -243,8 +235,6 @@ pub enum ModalState {
     },
     RepoDetail {
         scroll: u16,
-        width_pct: u16,
-        height_pct: Option<u16>,
     },
     Help {
         scroll: u16,
@@ -270,6 +260,7 @@ pub struct AppState {
     pub terminal_width: u16,
     pub terminal_height: u16,
     pub sidebar_width_pct: u16,
+    pub detail_pane_height: u16,
     pub sync_status: SyncStatus,
     pub sync_progress: Option<SyncProgress>,
     pub spinner_frame: usize,
@@ -300,6 +291,7 @@ impl Default for AppState {
             terminal_width: 120,
             terminal_height: 40,
             sidebar_width_pct: DEFAULT_SIDEBAR_PCT,
+            detail_pane_height: DEFAULT_DETAIL_PANE_HEIGHT,
             sync_status: SyncStatus::default(),
             sync_progress: None,
             spinner_frame: 0,

@@ -17,11 +17,24 @@ pub const MIN_TERMINAL_WIDTH: u16 = 60;
 /// Minimum usable terminal height in rows.
 pub const MIN_TERMINAL_HEIGHT: u16 = 16;
 /// Minimum sidebar column width when rendering the normal layout.
-pub const MIN_SIDEBAR_COLS: u16 = 18;
+pub const MIN_SIDEBAR_COLS: u16 = 34;
 /// Maximum sidebar column width when rendering the normal layout.
 pub const MAX_SIDEBAR_COLS: u16 = 52;
 /// Minimum column width reserved for the right repository pane.
 pub const MIN_REPOS_COLS: u16 = 30;
+/// Minimum vertical rows reserved for the 2-pane workspace above the bottom detail pane.
+pub const MIN_WORKSPACE_HEIGHT: u16 = 6;
+
+/// Computes the effective bottom Repo Details Pane height in rows (excluding the 1-row ribbon),
+/// clamped between `MIN_DETAIL_PANE_HEIGHT` and the safe maximum for `terminal_height`.
+#[must_use]
+pub fn compute_detail_pane_height(terminal_height: u16, requested: u16) -> u16 {
+    let min_h = crate::app::state::MIN_DETAIL_PANE_HEIGHT;
+    let max_from_workspace = terminal_height.saturating_sub(MIN_WORKSPACE_HEIGHT + 2);
+    let max_from_pct = terminal_height / 3;
+    let max_allowed = max_from_workspace.min(max_from_pct).max(min_h);
+    requested.clamp(min_h, max_allowed)
+}
 
 /// Computes the left sidebar width in columns from the total terminal width and
 /// percentage split, clamped to sensible min/max bounds so neither pane collapses.
@@ -71,12 +84,14 @@ pub fn effective_sidebar_pct_bounds(total_width: u16) -> (u16, u16) {
     }
 }
 
-/// Computes `(lists_page_size, repos_page_size)` from the terminal height using
-/// the exact root layout geometry (1 header row + 6 bottom rows + 4 Views rows +
-/// pane borders and table header), clamped to at least 1 row each.
+/// Computes `(lists_page_size, repos_page_size)` from the terminal height and
+/// bottom detail pane height using the exact root layout geometry (1 header row +
+/// `detail_pane_height` + 1 ribbon row + 4 Views rows + pane borders and table
+/// header), clamped to at least 1 row each.
 #[must_use]
-pub fn compute_pane_page_sizes(terminal_height: u16) -> (usize, usize) {
-    let workspace_height = terminal_height.saturating_sub(7);
+pub fn compute_pane_page_sizes(terminal_height: u16, detail_pane_height: u16) -> (usize, usize) {
+    let effective_detail = compute_detail_pane_height(terminal_height, detail_pane_height);
+    let workspace_height = terminal_height.saturating_sub(effective_detail.saturating_add(2));
     let lists_inner = workspace_height.saturating_sub(4).saturating_sub(2);
     let repos_inner = workspace_height.saturating_sub(2).saturating_sub(1);
     (
@@ -98,12 +113,13 @@ pub fn render(frame: &mut Frame, state: &AppState) {
         return;
     }
 
+    let detail_h = compute_detail_pane_height(area.height, state.detail_pane_height);
     let vertical = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
             Constraint::Length(1),
-            Constraint::Min(5),
-            Constraint::Length(6),
+            Constraint::Min(MIN_WORKSPACE_HEIGHT),
+            Constraint::Length(detail_h.saturating_add(1)),
         ])
         .split(area);
 
@@ -174,10 +190,42 @@ mod tests {
     #[test]
     fn compute_sidebar_width_clamps_to_bounds() {
         assert_eq!(compute_sidebar_width(120, 30), 36);
-        assert_eq!(compute_sidebar_width(60, 30), 18);
+        assert_eq!(compute_sidebar_width(60, 30), 30);
         assert_eq!(compute_sidebar_width(240, 30), MAX_SIDEBAR_COLS);
-        assert_eq!(compute_sidebar_width(120, 20), 24);
+        assert_eq!(compute_sidebar_width(120, 20), MIN_SIDEBAR_COLS);
+        assert_eq!(compute_sidebar_width(160, 20), MIN_SIDEBAR_COLS);
         assert_eq!(compute_sidebar_width(120, 45), MAX_SIDEBAR_COLS);
+    }
+
+    #[test]
+    fn compute_detail_pane_height_clamps_to_one_third_max() {
+        let min_h = crate::app::state::MIN_DETAIL_PANE_HEIGHT;
+        assert_eq!(compute_detail_pane_height(16, 1), min_h);
+        assert_eq!(compute_detail_pane_height(24, 100), 8);
+        assert_eq!(compute_detail_pane_height(30, 100), 10);
+        assert_eq!(compute_detail_pane_height(40, 100), 13);
+    }
+
+    #[test]
+    fn empty_state_messages_have_horizontal_padding() {
+        let mut state = AppState::new();
+        state.sync_status = crate::app::SyncStatus::Idle;
+        let backend = TestBackend::new(120, 30);
+        let mut terminal = Terminal::new(backend).expect("test backend");
+        terminal.draw(|f| render(f, &state)).expect("draw");
+        let text = buffer_text(&terminal);
+        assert!(
+            text.contains("│ No lists yet."),
+            "lists empty state should have horizontal padding"
+        );
+        assert!(
+            text.contains("│ No repositories in this view."),
+            "repos empty state should have horizontal padding"
+        );
+        assert!(
+            text.contains("│ No repository selected."),
+            "detail pane empty state should have horizontal padding"
+        );
     }
 
     #[test]
