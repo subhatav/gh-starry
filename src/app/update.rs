@@ -764,7 +764,13 @@ fn reverse_active_list_order(state: &mut AppState) {
         .get(&list.id)
         .copied()
         .unwrap_or(ListOrderState::GitHubOrder);
-    let next_order = current_order.toggle_reverse();
+    let next_order = if !state.is_list_dirty(&list.id)
+        && matches!(current_order, ListOrderState::Custom { .. })
+    {
+        ListOrderState::GitHubOrder
+    } else {
+        current_order.toggle_reverse()
+    };
     if next_order == ListOrderState::GitHubOrder {
         state.list_orders.remove(&list.id);
     } else {
@@ -789,9 +795,13 @@ fn move_selected_repo(state: &mut AppState, move_down: bool) {
     let mut order = state.effective_list_order(&list).to_vec();
     if let Some(new_idx) = swap_adjacent(&mut order, state.selected_repo, move_down) {
         set_staged_order(state, &list.id, &list.repo_ids, order);
-        state
-            .list_orders
-            .insert(list.id.clone(), ListOrderState::Custom { reversed: false });
+        if state.is_list_dirty(&list.id) {
+            state
+                .list_orders
+                .insert(list.id.clone(), ListOrderState::Custom { reversed: false });
+        } else {
+            state.list_orders.remove(&list.id);
+        }
         state.selected_repo = new_idx;
     }
 }
@@ -1165,16 +1175,29 @@ mod tests {
         ));
         let _ = update(&mut state, Action::ModalCancel);
 
-        // Reversing Custom reports Custom (reversed)
+        // Reversing a 2-item Custom order ["R2", "R1"] restores ["R1", "R2"] -> GitHubOrder
         let _ = update(&mut state, Action::ReverseOrder);
-        assert_eq!(
-            state.active_list_order_state(),
-            ListOrderState::Custom { reversed: true }
-        );
+        assert!(!state.is_list_dirty("L1"));
+        assert_eq!(state.active_list_order_state(), ListOrderState::GitHubOrder);
         assert_eq!(
             state.toast.as_ref().map(|t| t.message.as_str()),
-            Some("Order: Custom (reversed)")
+            Some("Order: GitHub Order")
         );
+
+        // Moving R1 down then back up restores GitHubOrder automatically without pressing z
+        let _ = update(&mut state, Action::MoveRepoDown);
+        assert!(state.is_list_dirty("L1"));
+        assert_eq!(
+            state.active_list_order_state(),
+            ListOrderState::Custom { reversed: false }
+        );
+        let _ = update(&mut state, Action::MoveRepoUp);
+        assert!(!state.is_list_dirty("L1"));
+        assert_eq!(state.active_list_order_state(), ListOrderState::GitHubOrder);
+
+        // Move R1 down again so ResetOrder has dirty state to clear
+        let _ = update(&mut state, Action::MoveRepoDown);
+        assert!(state.is_list_dirty("L1"));
 
         // Reset clears dirty state and restores GitHubOrder
         let _ = update(&mut state, Action::ResetOrder);
