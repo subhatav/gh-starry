@@ -307,6 +307,12 @@ impl Default for AppState {
 }
 
 impl AppState {
+    /// Returns `true` during initial startup sync when no lists or repositories
+    /// have been loaded yet.
+    #[must_use]
+    pub fn is_first_load_syncing(&self) -> bool {
+        self.sync_status == SyncStatus::Loading && self.lists.is_empty() && self.repos.is_empty()
+    }
     /// Creates a new `AppState` ready for initial sync.
     #[must_use]
     pub fn new() -> Self {

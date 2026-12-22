@@ -3,13 +3,14 @@ use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Wrap};
 
-use crate::app::{AppState, PaneFocus, SidebarEntry};
+use crate::app::{AppState, PaneFocus, SidebarEntry, SyncStatus};
 use crate::domain::Repository;
 use crate::ui::theme;
 
 /// Pure view-model representing the active bottom keybinding ribbon mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RibbonContext {
+    Syncing,
     SelectionAndUnsaved { count: usize },
     SelectionMode { count: usize },
     UnsavedOrder,
@@ -22,6 +23,9 @@ impl RibbonContext {
     /// Derives the active bottom ribbon context solely from `AppState`.
     #[must_use]
     pub fn from_state(state: &AppState) -> Self {
+        if state.sync_status == SyncStatus::Loading {
+            return Self::Syncing;
+        }
         let selected_count = state.selected_repo_ids.len();
         let is_dirty = state.active_list_is_dirty();
 
@@ -171,8 +175,15 @@ const REPOS_VIEW_ITEMS: &[RibbonItem] = &[
     RibbonItem::new("[q]", "Quit"),
 ];
 
+const SYNCING_ITEMS: &[RibbonItem] = &[
+    RibbonItem::new("[j/k]", "Navigate"),
+    RibbonItem::new("[Tab]", "Pane"),
+    RibbonItem::new("[q]", "Quit"),
+];
+
 fn ribbon_items(ctx: RibbonContext) -> &'static [RibbonItem] {
     match ctx {
+        RibbonContext::Syncing => SYNCING_ITEMS,
         RibbonContext::SelectionAndUnsaved { .. } => SELECTION_AND_UNSAVED_ITEMS,
         RibbonContext::SelectionMode { .. } => SELECTION_MODE_ITEMS,
         RibbonContext::UnsavedOrder => UNSAVED_ORDER_ITEMS,
@@ -288,6 +299,8 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState, selected_repo: Op
                 Line::from(raw_desc),
             ],
         )
+    } else if state.is_first_load_syncing() {
+        (" Details ".to_owned(), Vec::new())
     } else {
         (
             " Details ".to_owned(),
@@ -525,5 +538,26 @@ mod tests {
         assert!(wide_text.contains("Reorder"));
         assert!(wide_text.contains("[q] Quit"));
         assert!(wide_text.ends_with("[?] Help"));
+    }
+
+    #[test]
+    fn syncing_ribbon_hides_mutation_hints_and_takes_highest_priority() {
+        let mut state = AppState::new();
+        state.sync_status = SyncStatus::Loading;
+        state.selected_repo_ids.insert("R1".to_owned());
+        assert_eq!(RibbonContext::from_state(&state), RibbonContext::Syncing);
+
+        let line = build_ribbon_line(RibbonContext::Syncing, 160);
+        let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+        assert!(text.contains("[q] Quit"));
+        assert!(text.ends_with("[?] Help"));
+        for forbidden in [
+            "New", "Edit", "Delete", "Lists", "Push", "Sort", "Reverse", "Reset", "Reorder",
+        ] {
+            assert!(
+                !text.contains(forbidden),
+                "syncing ribbon must not contain mutation hint {forbidden:?}, got {text:?}"
+            );
+        }
     }
 }
