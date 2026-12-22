@@ -1,8 +1,7 @@
 use ratatui::Frame;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap};
 
-use super::{compute_paragraph_modal_dims, lines_wrapped_height};
+use super::render_scrollable_modal;
 use crate::ui::theme;
 
 struct HelpEntry {
@@ -36,12 +35,16 @@ const HELP_SECTIONS: &[HelpSection] = &[
                 description: "Shrink / widen sidebar split",
             },
             HelpEntry {
-                keys: "Enter / i",
-                description: "Open List Details (Lists) or Repo Details (Repos)",
+                keys: "{ / }",
+                description: "Shrink / grow bottom Details pane",
             },
             HelpEntry {
-                keys: "[/], -/+, 0",
-                description: "Resize / reset Repo Details modal width & height",
+                keys: "|",
+                description: "Reset layout (sidebar & details pane)",
+            },
+            HelpEntry {
+                keys: "Enter / i",
+                description: "Open List Details (Lists) or Repo Details (Repos)",
             },
             HelpEntry {
                 keys: "/",
@@ -83,7 +86,7 @@ const HELP_SECTIONS: &[HelpSection] = &[
             },
             HelpEntry {
                 keys: "z / p",
-                description: "Reset staged order / Push order to GitHub.com",
+                description: "Reset order / Push order to GitHub.com",
             },
         ],
     },
@@ -138,29 +141,18 @@ pub(super) fn build_help_lines() -> Vec<Line<'static>> {
 
 pub(super) fn render_help_modal(frame: &mut Frame, scroll: u16) {
     let lines = build_help_lines();
-
-    let base_title = " Help (? or Esc to close) ";
-    let dims = compute_paragraph_modal_dims(base_title, &lines, frame.area());
-    let total_rows = lines_wrapped_height(&lines, dims.inner_width);
-    let max_scroll = total_rows.saturating_sub(dims.inner_height);
-    let clamped_scroll = scroll.min(max_scroll);
-
-    let title = if dims.scrollable {
-        " Help ([j/k] Scroll, Esc to close) "
-    } else {
-        base_title
-    };
-
-    frame.render_widget(Clear, dims.rect);
-    let widget = Paragraph::new(lines)
-        .wrap(Wrap { trim: true })
-        .scroll((clamped_scroll, 0))
-        .block(
-            Block::default()
-                .title(title)
-                .borders(Borders::ALL)
-                .border_type(BorderType::Rounded)
-                .border_style(theme::modal_border()),
-        );
-    frame.render_widget(widget, dims.rect);
+    let footer = Line::from(vec![
+        Span::styled("[j/k] ", theme::key_hint()),
+        Span::raw("Scroll  "),
+        Span::styled("[?/Esc/q] ", theme::key_hint()),
+        Span::raw("Close"),
+    ]);
+    render_scrollable_modal(
+        frame,
+        " Help ",
+        lines,
+        scroll,
+        Some(footer),
+        theme::modal_border(),
+    );
 }
