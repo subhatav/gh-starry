@@ -1,7 +1,8 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::domain::{
-    ListOrderState, RateLimit, Repository, StarList, SyncProgress, matches_filter,
+    ListOrderState, RateLimit, Repository, StarList, SyncProgress, ThemeFamily, ThemeId,
+    ThemeVariant, matches_filter,
 };
 use crate::export::{ExportFormat, ExportScope};
 
@@ -239,6 +240,11 @@ pub enum ModalState {
     Help {
         scroll: u16,
     },
+    ThemePicker {
+        previous: ThemeId,
+        cursor_family: ThemeFamily,
+        cursor_variant: ThemeVariant,
+    },
 }
 
 /// Complete in-memory TUI application state.
@@ -268,6 +274,7 @@ pub struct AppState {
     pub lists_page_size: usize,
     pub repos_page_size: usize,
     pub modal: ModalState,
+    pub theme: ThemeId,
     pub toast: Option<Toast>,
     pub mutation_in_flight: bool,
     pub should_quit: bool,
@@ -299,6 +306,7 @@ impl Default for AppState {
             lists_page_size: 10,
             repos_page_size: 20,
             modal: ModalState::default(),
+            theme: ThemeId::default(),
             toast: None,
             mutation_in_flight: false,
             should_quit: false,
