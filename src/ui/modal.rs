@@ -592,44 +592,148 @@ fn render_account_auth(
     render_paragraph_modal(frame, title, lines, theme::modal_border());
 }
 
-fn render_help_modal(frame: &mut Frame, scroll: u16) {
-    let lines = vec![
-        Line::from(Span::styled("Navigation", theme::modal_border())),
-        Line::from("  j/k, Up/Down    Move selection (case-insensitive)"),
-        Line::from("  PgUp / PgDn, Ctrl+u / Ctrl+d  Jump up / down one visible page"),
-        Line::from("  Tab, h/l        Switch focus between Lists & Repos"),
-        Line::from("  [ / ]           Shrink / widen left sidebar split"),
-        Line::from("  Enter / i       Open List Details (Lists) or Repo Details (Repos)"),
-        Line::from("  [/], -/+, 0     Resize / reset Repo Details modal width & height"),
-        Line::from("  /               Fuzzy filter (name, desc, topics, lang)"),
-        Line::from("  Esc             Clear filter or multi-select"),
-        Line::from(""),
-        Line::from(Span::styled("Organizing Star Lists", theme::modal_border())),
-        Line::from("  n / c / d       Create / Edit / Delete Star List (Lists pane)"),
-        Line::from("  Space           Toggle multi-select on repos (Repos pane)"),
-        Line::from("  m               Manage Lists modal (single or batch)"),
-        Line::from(""),
-        Line::from(Span::styled(
-            "Sorting & Pushing Order",
-            theme::modal_border(),
-        )),
-        Line::from("  s / v           Sort Picker / Reverse list order (staged)"),
-        Line::from(theme::reorder_help_hint()),
-        Line::from("  z / p           Reset staged order / Push order to GitHub.com"),
-        Line::from(""),
-        Line::from(Span::styled("Account & Utilities", theme::modal_border())),
-        Line::from("  a               Switch GitHub Account / Token (in-memory)"),
-        Line::from("  e / o / r / ? / q   Export / Open browser / Sync / Help / Quit"),
-    ];
+struct HelpEntry {
+    keys: &'static str,
+    description: &'static str,
+}
 
-    let base_title = " gh-starry Help (? or Esc to close) ";
+struct HelpSection {
+    title: &'static str,
+    entries: &'static [HelpEntry],
+}
+
+const HELP_SECTIONS: &[HelpSection] = &[
+    HelpSection {
+        title: "Navigation",
+        entries: &[
+            HelpEntry {
+                keys: "j/k, Up/Down",
+                description: "Move selection (case-insensitive)",
+            },
+            HelpEntry {
+                keys: "PgUp / PgDn, Ctrl+u / Ctrl+d",
+                description: "Jump up / down one visible page",
+            },
+            HelpEntry {
+                keys: "Tab, h/l",
+                description: "Switch focus between Lists & Repos",
+            },
+            HelpEntry {
+                keys: "[ / ]",
+                description: "Shrink / widen sidebar split",
+            },
+            HelpEntry {
+                keys: "Enter / i",
+                description: "Open List Details (Lists) or Repo Details (Repos)",
+            },
+            HelpEntry {
+                keys: "[/], -/+, 0",
+                description: "Resize / reset Repo Details modal width & height",
+            },
+            HelpEntry {
+                keys: "/",
+                description: "Fuzzy filter (name, desc, topics, lang)",
+            },
+            HelpEntry {
+                keys: "Esc",
+                description: "Clear filter or multi-select",
+            },
+        ],
+    },
+    HelpSection {
+        title: "Organizing Star Lists",
+        entries: &[
+            HelpEntry {
+                keys: "n / c / d",
+                description: "Create / Edit / Delete Star List (Lists pane)",
+            },
+            HelpEntry {
+                keys: "Space",
+                description: "Toggle multi-select on repos (Repos pane)",
+            },
+            HelpEntry {
+                keys: "m",
+                description: "Manage Lists modal (single or batch)",
+            },
+        ],
+    },
+    HelpSection {
+        title: "Sorting & Pushing Order",
+        entries: &[
+            HelpEntry {
+                keys: "s / v",
+                description: "Sort Picker / Reverse list order (staged)",
+            },
+            HelpEntry {
+                keys: theme::reorder_help_keys(),
+                description: "Move repo up / down (staged)",
+            },
+            HelpEntry {
+                keys: "z / p",
+                description: "Reset staged order / Push order to GitHub.com",
+            },
+        ],
+    },
+    HelpSection {
+        title: "Account & Utilities",
+        entries: &[
+            HelpEntry {
+                keys: "a",
+                description: "Switch GitHub Account / Token (in-memory)",
+            },
+            HelpEntry {
+                keys: "e / o / r / ? / q",
+                description: "Export / Open browser / Sync / Help / Quit",
+            },
+        ],
+    },
+];
+
+fn build_help_lines() -> Vec<Line<'static>> {
+    const INDENT: &str = "  ";
+    const GUTTER: usize = 2;
+
+    let max_key_width = HELP_SECTIONS
+        .iter()
+        .flat_map(|section| section.entries.iter())
+        .map(|entry| Span::raw(entry.keys).width())
+        .max()
+        .unwrap_or(0);
+
+    let mut lines = Vec::new();
+    for (idx, section) in HELP_SECTIONS.iter().enumerate() {
+        if idx > 0 {
+            lines.push(Line::from(""));
+        }
+        lines.push(Line::from(Span::styled(
+            section.title,
+            theme::modal_border(),
+        )));
+        for entry in section.entries {
+            let key_width = Span::raw(entry.keys).width();
+            let pad = max_key_width.saturating_sub(key_width) + GUTTER;
+            lines.push(Line::from(vec![
+                Span::raw(INDENT),
+                Span::styled(entry.keys, theme::key_hint()),
+                Span::raw(" ".repeat(pad)),
+                Span::raw(entry.description),
+            ]));
+        }
+    }
+    lines
+}
+
+fn render_help_modal(frame: &mut Frame, scroll: u16) {
+    let lines = build_help_lines();
+
+    let base_title = " Help (? or Esc to close) ";
     let dims = compute_paragraph_modal_dims(base_title, &lines, frame.area());
     let total_rows = lines_wrapped_height(&lines, dims.inner_width);
     let max_scroll = total_rows.saturating_sub(dims.inner_height);
     let clamped_scroll = scroll.min(max_scroll);
 
     let title = if dims.scrollable {
-        " gh-starry Help ([j/k] Scroll, Esc to close) "
+        " Help ([j/k] Scroll, Esc to close) "
     } else {
         base_title
     };
@@ -1220,6 +1324,51 @@ mod tests {
     }
 
     #[test]
+    fn help_modal_alignment_title_and_sidebar_wording() {
+        let lines = build_help_lines();
+        let mut description_cols = Vec::new();
+        let mut full_text = String::new();
+
+        for line in &lines {
+            let row_text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+            full_text.push_str(&row_text);
+            full_text.push('\n');
+
+            // Shortcut rows have 4 spans: indent, keys, padding, description.
+            if line.spans.len() == 4 {
+                let prefix_width =
+                    line.spans[0].width() + line.spans[1].width() + line.spans[2].width();
+                assert!(
+                    line.spans[2].width() >= 2,
+                    "expected >= 2 spaces gutter for row {row_text:?}"
+                );
+                description_cols.push(prefix_width);
+            }
+        }
+
+        assert_ne!(description_cols, [] as [usize; 0]);
+        let expected_col = description_cols[0];
+        assert!(
+            description_cols.iter().all(|&col| col == expected_col),
+            "all Help modal descriptions must align at column {expected_col}, got {description_cols:?}"
+        );
+
+        assert!(full_text.contains("Shrink / widen sidebar split"));
+        assert!(!full_text.contains("left sidebar"));
+
+        let mut state = AppState::new();
+        state.modal = ModalState::Help { scroll: 0 };
+        for (w, h) in [(60, 20), (80, 24), (140, 40)] {
+            let backend = TestBackend::new(w, h);
+            let mut terminal = Terminal::new(backend).expect("test backend");
+            terminal.draw(|f| render(f, &state)).expect("draw");
+            let text = buffer_text(&terminal);
+            assert!(text.contains("Help ("));
+            assert!(!text.contains("gh-starry"));
+        }
+    }
+
+    #[test]
     fn confirm_push_and_help_and_push_progress_render_cleanly_across_sizes() {
         let mut state = AppState::new();
         state.rate_limit = Some(RateLimit {
@@ -1249,6 +1398,7 @@ mod tests {
         terminal.draw(|f| render(f, &state)).expect("draw");
         let help_text = buffer_text(&terminal);
         assert!(help_text.contains("Scroll"));
+        assert!(!help_text.contains("gh-starry"));
 
         state.modal = ModalState::PushInProgress(PushProgress {
             list_id: "L1".to_owned(),

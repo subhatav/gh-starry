@@ -52,126 +52,188 @@ impl RibbonContext {
     }
 }
 
-#[allow(clippy::too_many_lines)]
-fn build_ribbon_line(ctx: RibbonContext) -> Line<'static> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RibbonStyle {
+    Normal,
+    Unsaved,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct RibbonItem {
+    key: &'static str,
+    label: &'static str,
+    style: RibbonStyle,
+}
+
+impl RibbonItem {
+    const fn new(key: &'static str, label: &'static str) -> Self {
+        Self {
+            key,
+            label,
+            style: RibbonStyle::Normal,
+        }
+    }
+
+    const fn unsaved(key: &'static str, label: &'static str) -> Self {
+        Self {
+            key,
+            label,
+            style: RibbonStyle::Unsaved,
+        }
+    }
+
+    fn key_style(self) -> ratatui::style::Style {
+        match self.style {
+            RibbonStyle::Normal => theme::key_hint(),
+            RibbonStyle::Unsaved => theme::unsaved_ribbon_hint(),
+        }
+    }
+
+    /// Visible display width of `"{key} {label}"`.
+    fn display_width(self) -> usize {
+        Span::raw(self.key).width() + 1 + Span::raw(self.label).width()
+    }
+}
+
+const HELP_ITEM: RibbonItem = RibbonItem::new("[?]", "Help");
+
+const SELECTION_AND_UNSAVED_ITEMS: &[RibbonItem] = &[
+    RibbonItem::new("[m]", "Assign"),
+    RibbonItem::new("[Esc]", "Clear"),
+    RibbonItem::unsaved("[p]", "Push"),
+    RibbonItem::unsaved("[z]", "Reset"),
+    RibbonItem::new("[Enter/i]", "Detail"),
+    RibbonItem::new("[o]", "Open"),
+];
+
+const SELECTION_MODE_ITEMS: &[RibbonItem] = &[
+    RibbonItem::new("[m]", "Assign"),
+    RibbonItem::new("[Space]", "Toggle"),
+    RibbonItem::new("[Esc]", "Clear"),
+    RibbonItem::new("[Enter/i]", "Detail"),
+    RibbonItem::new("[o]", "Open"),
+    RibbonItem::new("[q]", "Quit"),
+];
+
+const UNSAVED_ORDER_ITEMS: &[RibbonItem] = &[
+    RibbonItem::unsaved("[p]", "Push"),
+    RibbonItem::unsaved("[z]", "Reset"),
+    RibbonItem::new(theme::reorder_ribbon_key(), "Reorder"),
+    RibbonItem::new("[Enter/i]", "Detail"),
+    RibbonItem::new("[s]", "Sort"),
+    RibbonItem::new("[v]", "Reverse"),
+];
+
+const VIEWS_FOCUSED_ITEMS: &[RibbonItem] = &[
+    RibbonItem::new("[j/k]", "Nav"),
+    RibbonItem::new("[Tab/Enter]", "Repos"),
+    RibbonItem::new("[/]", "Filter"),
+    RibbonItem::new("[r]", "Sync"),
+    RibbonItem::new("[e]", "Export"),
+    RibbonItem::new("[a]", "Account"),
+    RibbonItem::new("[q]", "Quit"),
+];
+
+const LISTS_FOCUSED_ITEMS: &[RibbonItem] = &[
+    RibbonItem::new("[n]", "New"),
+    RibbonItem::new("[c]", "Edit"),
+    RibbonItem::new("[d]", "Delete"),
+    RibbonItem::new("[Tab/Enter]", "Repos"),
+    RibbonItem::new("[r]", "Sync"),
+    RibbonItem::new("[e]", "Export"),
+    RibbonItem::new("[a]", "Account"),
+    RibbonItem::new("[q]", "Quit"),
+];
+
+const REPOS_IN_LIST_ITEMS: &[RibbonItem] = &[
+    RibbonItem::new("[Enter/i]", "Detail"),
+    RibbonItem::new("[Space]", "Select"),
+    RibbonItem::new("[m]", "Lists"),
+    RibbonItem::new(theme::reorder_ribbon_key(), "Reorder"),
+    RibbonItem::new("[s]", "Sort"),
+    RibbonItem::new("[v]", "Reverse"),
+    RibbonItem::new("[/]", "Filter"),
+    RibbonItem::new("[o]", "Open"),
+    RibbonItem::new("[e]", "Export"),
+    RibbonItem::new("[r]", "Sync"),
+    RibbonItem::new("[q]", "Quit"),
+];
+
+const REPOS_VIEW_ITEMS: &[RibbonItem] = &[
+    RibbonItem::new("[Enter/i]", "Detail"),
+    RibbonItem::new("[Space]", "Select"),
+    RibbonItem::new("[m]", "Lists"),
+    RibbonItem::new("[/]", "Filter"),
+    RibbonItem::new("[o]", "Open"),
+    RibbonItem::new("[e]", "Export"),
+    RibbonItem::new("[r]", "Sync"),
+    RibbonItem::new("[a]", "Account"),
+    RibbonItem::new("[q]", "Quit"),
+];
+
+fn ribbon_items(ctx: RibbonContext) -> &'static [RibbonItem] {
     match ctx {
-        RibbonContext::SelectionAndUnsaved { .. } => Line::from(vec![
-            Span::styled(" [m] ", theme::key_hint()),
-            Span::raw("Assign "),
-            Span::styled("[Esc] ", theme::key_hint()),
-            Span::raw("Clear "),
-            Span::styled("[p] ", theme::unsaved_ribbon_hint()),
-            Span::raw("Push "),
-            Span::styled("[z] ", theme::unsaved_ribbon_hint()),
-            Span::raw("Reset "),
-            Span::styled("[Enter/i] ", theme::key_hint()),
-            Span::raw("Detail "),
-            Span::styled("[?] ", theme::key_hint()),
-            Span::raw("Help"),
-        ]),
-        RibbonContext::SelectionMode { .. } => Line::from(vec![
-            Span::styled(" [m] ", theme::key_hint()),
-            Span::raw("Assign "),
-            Span::styled("[Space] ", theme::key_hint()),
-            Span::raw("Toggle "),
-            Span::styled("[Esc] ", theme::key_hint()),
-            Span::raw("Clear "),
-            Span::styled("[Enter/i] ", theme::key_hint()),
-            Span::raw("Detail "),
-            Span::styled("[o] ", theme::key_hint()),
-            Span::raw("Open "),
-            Span::styled("[?] ", theme::key_hint()),
-            Span::raw("Help"),
-        ]),
-        RibbonContext::UnsavedOrder => Line::from(vec![
-            Span::styled(" [p] ", theme::unsaved_ribbon_hint()),
-            Span::raw("Push "),
-            Span::styled("[z] ", theme::unsaved_ribbon_hint()),
-            Span::raw("Reset "),
-            Span::styled(theme::reorder_ribbon_hint(), theme::key_hint()),
-            Span::raw("Reorder "),
-            Span::styled("[Enter/i] ", theme::key_hint()),
-            Span::raw("Detail "),
-            Span::styled("[s] ", theme::key_hint()),
-            Span::raw("Sort "),
-            Span::styled("[v] ", theme::key_hint()),
-            Span::raw("Reverse "),
-            Span::styled("[?] ", theme::key_hint()),
-            Span::raw("Help"),
-        ]),
-        RibbonContext::ViewsFocused => Line::from(vec![
-            Span::styled(" [j/k] ", theme::key_hint()),
-            Span::raw("Nav "),
-            Span::styled("[Tab/Enter] ", theme::key_hint()),
-            Span::raw("Repos "),
-            Span::styled("[/] ", theme::key_hint()),
-            Span::raw("Filter "),
-            Span::styled("[r] ", theme::key_hint()),
-            Span::raw("Sync "),
-            Span::styled("[e] ", theme::key_hint()),
-            Span::raw("Export "),
-            Span::styled("[a] ", theme::key_hint()),
-            Span::raw("Account "),
-            Span::styled("[?] ", theme::key_hint()),
-            Span::raw("Help"),
-        ]),
-        RibbonContext::ListsFocused => Line::from(vec![
-            Span::styled(" [n] ", theme::key_hint()),
-            Span::raw("New "),
-            Span::styled("[c] ", theme::key_hint()),
-            Span::raw("Edit "),
-            Span::styled("[d] ", theme::key_hint()),
-            Span::raw("Delete "),
-            Span::styled("[Tab/Enter] ", theme::key_hint()),
-            Span::raw("Repos "),
-            Span::styled("[r] ", theme::key_hint()),
-            Span::raw("Sync "),
-            Span::styled("[e] ", theme::key_hint()),
-            Span::raw("Export "),
-            Span::styled("[?] ", theme::key_hint()),
-            Span::raw("Help"),
-        ]),
-        RibbonContext::ReposFocused { in_star_list: true } => Line::from(vec![
-            Span::styled(" [Enter/i] ", theme::key_hint()),
-            Span::raw("Detail "),
-            Span::styled("[Space] ", theme::key_hint()),
-            Span::raw("Select "),
-            Span::styled("[m] ", theme::key_hint()),
-            Span::raw("Lists "),
-            Span::styled(theme::reorder_ribbon_hint(), theme::key_hint()),
-            Span::raw("Reorder "),
-            Span::styled("[s] ", theme::key_hint()),
-            Span::raw("Sort "),
-            Span::styled("[v] ", theme::key_hint()),
-            Span::raw("Reverse "),
-            Span::styled("[/] ", theme::key_hint()),
-            Span::raw("Filter "),
-            Span::styled("[o] ", theme::key_hint()),
-            Span::raw("Open "),
-            Span::styled("[?] ", theme::key_hint()),
-            Span::raw("Help"),
-        ]),
+        RibbonContext::SelectionAndUnsaved { .. } => SELECTION_AND_UNSAVED_ITEMS,
+        RibbonContext::SelectionMode { .. } => SELECTION_MODE_ITEMS,
+        RibbonContext::UnsavedOrder => UNSAVED_ORDER_ITEMS,
+        RibbonContext::ViewsFocused => VIEWS_FOCUSED_ITEMS,
+        RibbonContext::ListsFocused => LISTS_FOCUSED_ITEMS,
+        RibbonContext::ReposFocused { in_star_list: true } => REPOS_IN_LIST_ITEMS,
         RibbonContext::ReposFocused {
             in_star_list: false,
-        } => Line::from(vec![
-            Span::styled(" [Enter/i] ", theme::key_hint()),
-            Span::raw("Detail "),
-            Span::styled("[Space] ", theme::key_hint()),
-            Span::raw("Select "),
-            Span::styled("[m] ", theme::key_hint()),
-            Span::raw("Lists "),
-            Span::styled("[/] ", theme::key_hint()),
-            Span::raw("Filter "),
-            Span::styled("[o] ", theme::key_hint()),
-            Span::raw("Open "),
-            Span::styled("[e] ", theme::key_hint()),
-            Span::raw("Export "),
-            Span::styled("[r] ", theme::key_hint()),
-            Span::raw("Sync "),
-            Span::styled("[?] ", theme::key_hint()),
-            Span::raw("Help"),
-        ]),
+        } => REPOS_VIEW_ITEMS,
     }
+}
+
+/// Builds a width-aware, priority-ordered keybinding ribbon line that never exceeds
+/// `max_width` display columns and never clips a hint mid-word.
+fn build_ribbon_line(ctx: RibbonContext, max_width: u16) -> Line<'static> {
+    let available = usize::from(max_width);
+    let help_width = HELP_ITEM.display_width();
+
+    if available < help_width {
+        return Line::default();
+    }
+
+    if available == help_width {
+        return Line::from(vec![
+            Span::styled(HELP_ITEM.key, HELP_ITEM.key_style()),
+            Span::raw(" "),
+            Span::raw(HELP_ITEM.label),
+        ]);
+    }
+
+    // Reserve 1-column leading margin and trailing `[?] Help`.
+    let mut spans = vec![Span::raw(" ")];
+    let mut used = 1usize;
+    let mut has_items = false;
+
+    for item in ribbon_items(ctx) {
+        let item_w = item.display_width();
+        let sep_before = usize::from(has_items);
+        // After adding this item, we still need 1 space + help_width for `[?] Help`.
+        let needed = used + sep_before + item_w + 1 + help_width;
+        if needed <= available {
+            if has_items {
+                spans.push(Span::raw(" "));
+                used += 1;
+            }
+            spans.push(Span::styled(item.key, item.key_style()));
+            spans.push(Span::raw(" "));
+            spans.push(Span::raw(item.label));
+            used += item_w;
+            has_items = true;
+        }
+    }
+
+    if has_items {
+        spans.push(Span::raw(" "));
+    }
+    spans.push(Span::styled(HELP_ITEM.key, HELP_ITEM.key_style()));
+    spans.push(Span::raw(" "));
+    spans.push(Span::raw(HELP_ITEM.label));
+
+    Line::from(spans)
 }
 
 /// Collapses whitespace/newlines to single spaces and truncates `text` to at most
@@ -251,7 +313,7 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState, selected_repo: Op
     frame.render_widget(detail, chunks[0]);
 
     let ribbon_ctx = RibbonContext::from_state(state);
-    let footer = Paragraph::new(build_ribbon_line(ribbon_ctx));
+    let footer = Paragraph::new(build_ribbon_line(ribbon_ctx, chunks[1].width));
     frame.render_widget(footer, chunks[1]);
 }
 
@@ -413,5 +475,63 @@ mod tests {
             RibbonContext::from_state(&state),
             RibbonContext::UnsavedOrder
         );
+    }
+
+    #[test]
+    fn responsive_ribbon_never_overflows_and_preserves_help_fallback() {
+        let contexts = [
+            RibbonContext::SelectionAndUnsaved { count: 2 },
+            RibbonContext::SelectionMode { count: 1 },
+            RibbonContext::UnsavedOrder,
+            RibbonContext::ViewsFocused,
+            RibbonContext::ListsFocused,
+            RibbonContext::ReposFocused { in_star_list: true },
+            RibbonContext::ReposFocused {
+                in_star_list: false,
+            },
+        ];
+
+        for ctx in contexts {
+            for width in 0u16..=200 {
+                let line = build_ribbon_line(ctx, width);
+                assert!(
+                    line.width() <= usize::from(width),
+                    "ribbon overflowed width {width} for {ctx:?}: width={}",
+                    line.width()
+                );
+
+                let rendered: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+                if width < 8 {
+                    assert!(
+                        rendered.is_empty(),
+                        "expected empty ribbon for width {width}, got {rendered:?}"
+                    );
+                } else {
+                    assert!(
+                        rendered.ends_with("[?] Help"),
+                        "expected [?] Help fallback at width {width} for {ctx:?}, got {rendered:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn responsive_ribbon_prioritizes_mode_actions_on_narrow_and_shows_all_on_wide() {
+        // Narrow width: UnsavedOrder retains Push & Reset before Sort & Reverse.
+        let narrow = build_ribbon_line(RibbonContext::UnsavedOrder, 36);
+        let narrow_text: String = narrow.spans.iter().map(|s| s.content.as_ref()).collect();
+        assert!(narrow_text.contains("[p] Push"));
+        assert!(narrow_text.contains("[z] Reset"));
+        assert!(narrow_text.ends_with("[?] Help"));
+        assert!(!narrow_text.contains("[v] Reverse"));
+
+        // Wide width: ReposFocused in Star List shows all hints including [q] Quit and [?] Help.
+        let wide = build_ribbon_line(RibbonContext::ReposFocused { in_star_list: true }, 160);
+        let wide_text: String = wide.spans.iter().map(|s| s.content.as_ref()).collect();
+        assert!(wide_text.contains("[Enter/i] Detail"));
+        assert!(wide_text.contains("Reorder"));
+        assert!(wide_text.contains("[q] Quit"));
+        assert!(wide_text.ends_with("[?] Help"));
     }
 }
