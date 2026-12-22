@@ -88,7 +88,10 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState, visible: &[&Repos
         } else {
             "No repositories in this view."
         };
-        let empty = Paragraph::new(message).style(theme::muted()).block(block);
+        let empty = Paragraph::new(message)
+            .style(theme::muted())
+            .wrap(ratatui::widgets::Wrap { trim: true })
+            .block(block.padding(ratatui::widgets::Padding::horizontal(1)));
         frame.render_widget(empty, area);
         return;
     }

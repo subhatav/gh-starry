@@ -68,7 +68,8 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
     if state.lists.is_empty() {
         let empty = Paragraph::new("No lists yet. Press 'n' to create one.")
             .style(theme::muted())
-            .block(lists_block);
+            .wrap(ratatui::widgets::Wrap { trim: true })
+            .block(lists_block.padding(ratatui::widgets::Padding::horizontal(1)));
         frame.render_widget(empty, chunks[1]);
         return;
     }
