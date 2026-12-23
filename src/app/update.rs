@@ -13,8 +13,22 @@ use crate::export::{ExportFormat, ExportScope, default_export_path};
 #[allow(clippy::too_many_lines)]
 pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
     match action {
+        Action::ForceQuit => {
+            state.should_quit = true;
+            Vec::new()
+        }
         Action::Tick => {
-            if state.sync_status == SyncStatus::Loading {
+            state.animation.advance();
+            if state.has_active_operation()
+                || state.mutation_in_flight
+                || matches!(
+                    state.modal,
+                    ModalState::AccountAuth {
+                        validating: true,
+                        ..
+                    }
+                )
+            {
                 state.spinner_frame = state.spinner_frame.wrapping_add(1);
             }
             Vec::new()
@@ -242,12 +256,14 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
         Action::FilterConfirm => {
             state.filter_editing = false;
             state.clamp_selections();
+            state.animation.trigger_pulse("FILTERED", 10);
             Vec::new()
         }
         Action::ClearFilter => {
             state.filter_query.clear();
             state.filter_editing = false;
             state.clamp_selections();
+            state.animation.trigger_pulse("FILTER CLEARED", 10);
             Vec::new()
         }
         Action::ModalChar(ch) => {
@@ -702,6 +718,7 @@ fn handle_normal_action(state: &mut AppState, action: &Action) -> Vec<Effect> {
                 return Vec::new();
             }
             state.modal = ModalState::SortPicker { selected: 0 };
+            state.animation.trigger_pulse("SORT", 10);
             Vec::new()
         }
         Action::OpenThemePicker => {
@@ -710,6 +727,7 @@ fn handle_normal_action(state: &mut AppState, action: &Action) -> Vec<Effect> {
                 cursor_family: state.theme.family,
                 cursor_variant: state.theme.variant,
             };
+            state.animation.trigger_pulse("THEME", 10);
             Vec::new()
         }
         Action::ReverseOrder => {
@@ -717,6 +735,7 @@ fn handle_normal_action(state: &mut AppState, action: &Action) -> Vec<Effect> {
                 return Vec::new();
             }
             reverse_active_list_order(state);
+            state.animation.trigger_pulse("REORDERED", 10);
             Vec::new()
         }
         Action::MoveRepoDown => {
@@ -724,6 +743,7 @@ fn handle_normal_action(state: &mut AppState, action: &Action) -> Vec<Effect> {
                 return Vec::new();
             }
             move_selected_repo(state, true);
+            state.animation.trigger_pulse("MOVED", 10);
             Vec::new()
         }
         Action::MoveRepoUp => {
@@ -731,6 +751,7 @@ fn handle_normal_action(state: &mut AppState, action: &Action) -> Vec<Effect> {
                 return Vec::new();
             }
             move_selected_repo(state, false);
+            state.animation.trigger_pulse("MOVED", 10);
             Vec::new()
         }
         Action::ResetOrder => {
@@ -738,6 +759,7 @@ fn handle_normal_action(state: &mut AppState, action: &Action) -> Vec<Effect> {
                 return Vec::new();
             }
             reset_active_list_order(state);
+            state.animation.trigger_pulse("RESET", 10);
             Vec::new()
         }
         Action::OpenPushConfirm => {
@@ -794,9 +816,13 @@ fn handle_normal_action(state: &mut AppState, action: &Action) -> Vec<Effect> {
             Vec::new()
         }
         Action::Quit => {
-            if state.has_dirty_orders() {
+            let active_sync = state.sync_status == SyncStatus::Loading;
+            let active_push = matches!(state.modal, ModalState::PushInProgress(_));
+            if state.has_dirty_orders() || active_sync || active_push {
                 state.modal = ModalState::ConfirmQuit {
                     dirty_count: state.staged_orders.len(),
+                    active_sync,
+                    active_push,
                 };
             } else {
                 state.should_quit = true;
@@ -1214,6 +1240,14 @@ mod tests {
         assert_eq!(first, vec![Effect::FetchAll]);
         assert_eq!(update(&mut state, Action::Refresh), Vec::new());
         let _ = update(&mut state, Action::Quit);
+        assert!(matches!(
+            state.modal,
+            ModalState::ConfirmQuit {
+                active_sync: true,
+                ..
+            }
+        ));
+        let _ = update(&mut state, Action::ForceQuit);
         assert!(state.should_quit);
     }
 
@@ -1241,7 +1275,11 @@ mod tests {
         assert!(!state.should_quit);
         assert!(matches!(
             state.modal,
-            ModalState::ConfirmQuit { dirty_count: 1 }
+            ModalState::ConfirmQuit {
+                dirty_count: 1,
+                active_sync: false,
+                active_push: false,
+            }
         ));
         let _ = update(&mut state, Action::ModalCancel);
 
@@ -1843,16 +1881,75 @@ mod tests {
             );
         }
 
-        // Read-only actions remain responsive while syncing.
+        // Read-only actions remain responsive while syncing; Quit opens ConfirmQuit during active sync,
+        // and ForceQuit exits immediately.
         let _ = update(&mut state, Action::ToggleFocus);
         let _ = update(&mut state, Action::Quit);
+        assert!(matches!(
+            state.modal,
+            ModalState::ConfirmQuit {
+                active_sync: true,
+                ..
+            }
+        ));
+        let _ = update(&mut state, Action::ForceQuit);
         assert!(state.should_quit);
+        state.modal = ModalState::None;
 
         // Once sync finishes, mutations work again.
         state.should_quit = false;
         state.sync_status = SyncStatus::Idle;
         let _ = update(&mut state, Action::OpenCreateListModal);
         assert!(matches!(state.modal, ModalState::ListForm { .. }));
+    }
+
+    #[test]
+    fn tick_advances_animations_and_spinners_while_modals_are_open() {
+        let mut state = AppState {
+            sync_status: SyncStatus::Loading,
+            modal: ModalState::Help { scroll: 0 },
+            ..AppState::default()
+        };
+        state.animation.trigger_pulse("SORT", 2);
+        assert!(state.is_animation_active());
+
+        let _ = update(&mut state, Action::Tick);
+        assert_eq!(state.animation.tick, 1);
+        assert_eq!(state.animation.action_pulse_ticks, 1);
+        assert_eq!(state.spinner_frame, 1);
+
+        let _ = update(&mut state, Action::Tick);
+        assert_eq!(state.animation.tick, 2);
+        assert_eq!(state.animation.action_pulse_ticks, 0);
+        assert!(state.animation.active_action_label.is_none());
+
+        state.sync_status = SyncStatus::Idle;
+        assert!(!state.is_animation_active());
+    }
+
+    #[test]
+    fn quit_exits_immediately_when_clean_and_idle_and_force_quit_always_exits() {
+        let mut clean = AppState::default();
+        let _ = update(&mut clean, Action::Quit);
+        assert!(clean.should_quit);
+        assert_eq!(clean.modal, ModalState::None);
+
+        let mut dirty = AppState::default();
+        dirty
+            .staged_orders
+            .insert("L1".to_owned(), vec!["R1".to_owned()]);
+        let _ = update(&mut dirty, Action::Quit);
+        assert!(!dirty.should_quit);
+        assert_eq!(
+            dirty.modal,
+            ModalState::ConfirmQuit {
+                dirty_count: 1,
+                active_sync: false,
+                active_push: false,
+            }
+        );
+        let _ = update(&mut dirty, Action::ForceQuit);
+        assert!(dirty.should_quit);
     }
 
     #[test]

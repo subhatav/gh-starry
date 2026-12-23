@@ -287,9 +287,14 @@ async fn main() -> Result<()> {
     }
 
     let mut last_tick = Instant::now();
-    let tick_rate = Duration::from_millis(100);
 
     while !state.should_quit {
+        let tick_rate = if state.is_animation_active() {
+            Duration::from_millis(80)
+        } else {
+            Duration::from_millis(200)
+        };
+
         guard
             .terminal
             .draw(|frame| ui::render(frame, &state))
@@ -316,7 +321,10 @@ async fn main() -> Result<()> {
             last_tick = Instant::now();
         }
 
-        if event::poll(Duration::from_millis(50)).context("failed to poll terminal events")? {
+        let poll_timeout = tick_rate
+            .saturating_sub(last_tick.elapsed())
+            .min(Duration::from_millis(50));
+        if event::poll(poll_timeout).context("failed to poll terminal events")? {
             match event::read().context("failed to read terminal event")? {
                 Event::Key(key) => {
                     if let Some(action) = input::map_key_to_action(key, &state) {

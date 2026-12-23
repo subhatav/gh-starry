@@ -8,7 +8,7 @@ pub(crate) fn map_key_to_action(key: KeyEvent, state: &AppState) -> Option<Actio
     }
     if key.modifiers.contains(KeyModifiers::CONTROL) && matches!(key.code, KeyCode::Char('c' | 'C'))
     {
-        return Some(Action::Quit);
+        return Some(Action::ForceQuit);
     }
 
     let normalized_code = match key.code {
@@ -45,11 +45,17 @@ fn map_modal_key(key: KeyEvent, normalized_code: KeyCode, modal: &ModalState) ->
             KeyCode::Char(ch) => Some(Action::ModalChar(ch)),
             _ => None,
         },
-        ModalState::ConfirmDeleteList { .. }
-        | ModalState::ConfirmPush { .. }
-        | ModalState::ConfirmQuit { .. } => match normalized_code {
+        ModalState::ConfirmDeleteList { .. } | ModalState::ConfirmPush { .. } => {
+            match normalized_code {
+                KeyCode::Enter | KeyCode::Char('y') => Some(Action::ModalConfirm),
+                KeyCode::Esc | KeyCode::Char('n' | 'q') => Some(Action::ModalCancel),
+                _ => None,
+            }
+        }
+        ModalState::ConfirmQuit { .. } => match normalized_code {
             KeyCode::Enter | KeyCode::Char('y') => Some(Action::ModalConfirm),
-            KeyCode::Esc | KeyCode::Char('n' | 'q') => Some(Action::ModalCancel),
+            KeyCode::Char('q') => Some(Action::ForceQuit),
+            KeyCode::Esc | KeyCode::Char('n') => Some(Action::ModalCancel),
             _ => None,
         },
         ModalState::SortPicker { .. } => match normalized_code {
