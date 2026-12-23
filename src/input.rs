@@ -1,6 +1,95 @@
-use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::event::{
+    KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
+use ratatui::layout::Rect;
 
 use gh_starry::app::{Action, AppState, ModalState, PaneFocus};
+use gh_starry::ui::hit_map::{LayoutHitMap, MouseTarget};
+
+/// Maps a terminal mouse event to a pure `Action` using `LayoutHitMap`.
+///
+/// Strict-minimal scope: only left-click (`Down(Left)`) and wheel scroll (`ScrollUp`/`ScrollDown`)
+/// are handled. `Moved`, `Drag`, `Up`, right/middle clicks, and double-click timing are ignored.
+pub(crate) fn map_mouse_to_action(
+    mouse: MouseEvent,
+    area: Rect,
+    state: &AppState,
+) -> Option<Action> {
+    let hit_map = LayoutHitMap::compute(area, state);
+    if hit_map.too_small {
+        return None;
+    }
+
+    let target = hit_map.hit_test(mouse.column, mouse.row);
+
+    match mouse.kind {
+        MouseEventKind::Down(MouseButton::Left) => map_left_click(target, state),
+        MouseEventKind::ScrollUp => map_scroll(target, -1, state),
+        MouseEventKind::ScrollDown => map_scroll(target, 1, state),
+        _ => None,
+    }
+}
+
+fn map_left_click(target: MouseTarget, state: &AppState) -> Option<Action> {
+    match target {
+        MouseTarget::ModalBackdrop => {
+            if is_backdrop_dismissible(&state.modal) {
+                Some(Action::ModalCancel)
+            } else {
+                None
+            }
+        }
+        MouseTarget::ModalItem(idx) => Some(Action::ModalClickItem(idx)),
+        MouseTarget::ModalBody | MouseTarget::DetailPane | MouseTarget::None => None,
+        MouseTarget::ViewsRow(idx) => Some(Action::SelectViewRow(idx)),
+        MouseTarget::ListsRow(row) => Some(Action::SelectListRow(row)),
+        MouseTarget::ListsPane => Some(Action::SelectListRow(usize::MAX)),
+        MouseTarget::ReposRow(row) => Some(Action::SelectRepoRow(row)),
+        MouseTarget::ReposPane => Some(Action::FocusRepos),
+    }
+}
+
+fn map_scroll(target: MouseTarget, delta: i16, state: &AppState) -> Option<Action> {
+    if !matches!(state.modal, ModalState::None) {
+        return match target {
+            MouseTarget::ModalItem(_) | MouseTarget::ModalBody => {
+                Some(Action::ModalScroll { delta })
+            }
+            _ => None,
+        };
+    }
+
+    match target {
+        MouseTarget::ViewsRow(_) | MouseTarget::ListsRow(_) | MouseTarget::ListsPane => {
+            Some(Action::ScrollLists { delta })
+        }
+        MouseTarget::ReposRow(_) | MouseTarget::ReposPane => Some(Action::ScrollRepos { delta }),
+        _ => None,
+    }
+}
+
+const fn is_backdrop_dismissible(modal: &ModalState) -> bool {
+    match modal {
+        ModalState::Help { .. }
+        | ModalState::RepoDetail { .. }
+        | ModalState::ListDetail { .. }
+        | ModalState::SortPicker { .. }
+        | ModalState::ThemePicker { .. }
+        | ModalState::ManageLists { .. }
+        | ModalState::ListForm { .. }
+        | ModalState::Export { .. } => true,
+        ModalState::AccountAuth {
+            is_onboarding,
+            validating,
+            ..
+        } => !*is_onboarding && !*validating,
+        ModalState::None
+        | ModalState::ConfirmDeleteList { .. }
+        | ModalState::ConfirmPush { .. }
+        | ModalState::PushInProgress(_)
+        | ModalState::ConfirmQuit { .. } => false,
+    }
+}
 
 pub(crate) fn map_key_to_action(key: KeyEvent, state: &AppState) -> Option<Action> {
     if key.kind != KeyEventKind::Press {
@@ -387,5 +476,164 @@ mod tests {
             map_key_to_action(key(KeyCode::Char('Q')), &state),
             Some(Action::ModalCancel)
         );
+    }
+
+    fn mouse_event(kind: MouseEventKind, column: u16, row: u16) -> MouseEvent {
+        MouseEvent {
+            kind,
+            column,
+            row,
+            modifiers: KeyModifiers::NONE,
+        }
+    }
+
+    #[test]
+    fn mouse_workspace_click_scroll_and_ignored_gestures() {
+        let state = AppState::new();
+        let area = Rect::new(0, 0, 120, 30);
+        let hit_map = LayoutHitMap::compute(area, &state);
+
+        // Left-click Views row 1 -> SelectViewRow(1)
+        assert_eq!(
+            map_mouse_to_action(
+                mouse_event(
+                    MouseEventKind::Down(MouseButton::Left),
+                    hit_map.views_area.x,
+                    hit_map.views_area.y + 1
+                ),
+                area,
+                &state
+            ),
+            Some(Action::SelectViewRow(1))
+        );
+
+        // Left-click Repos row 2 -> SelectRepoRow(2)
+        assert_eq!(
+            map_mouse_to_action(
+                mouse_event(
+                    MouseEventKind::Down(MouseButton::Left),
+                    hit_map.repos_content.x,
+                    hit_map.repos_content.y + 2
+                ),
+                area,
+                &state
+            ),
+            Some(Action::SelectRepoRow(2))
+        );
+
+        // Wheel scroll over Lists and Repos
+        assert_eq!(
+            map_mouse_to_action(
+                mouse_event(
+                    MouseEventKind::ScrollDown,
+                    hit_map.lists_content.x,
+                    hit_map.lists_content.y
+                ),
+                area,
+                &state
+            ),
+            Some(Action::ScrollLists { delta: 1 })
+        );
+        assert_eq!(
+            map_mouse_to_action(
+                mouse_event(
+                    MouseEventKind::ScrollUp,
+                    hit_map.repos_content.x,
+                    hit_map.repos_content.y
+                ),
+                area,
+                &state
+            ),
+            Some(Action::ScrollRepos { delta: -1 })
+        );
+
+        // Ignored gestures: Moved, Drag, Up, Right-click
+        for kind in [
+            MouseEventKind::Moved,
+            MouseEventKind::Drag(MouseButton::Left),
+            MouseEventKind::Up(MouseButton::Left),
+            MouseEventKind::Down(MouseButton::Right),
+        ] {
+            assert_eq!(
+                map_mouse_to_action(
+                    mouse_event(kind, hit_map.repos_content.x, hit_map.repos_content.y),
+                    area,
+                    &state
+                ),
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn mouse_modal_isolation_item_click_scroll_and_backdrop_guardrails() {
+        let area = Rect::new(0, 0, 100, 30);
+
+        // Non-blocking modal (SortPicker): backdrop dismisses, item click selects, wheel scrolls
+        let mut state = AppState::new();
+        state.modal = ModalState::SortPicker { selected: 0 };
+        let hit_map = LayoutHitMap::compute(area, &state);
+        assert_eq!(
+            map_mouse_to_action(
+                mouse_event(MouseEventKind::Down(MouseButton::Left), 1, 2),
+                area,
+                &state
+            ),
+            Some(Action::ModalCancel)
+        );
+        assert!(hit_map.modal_content.is_some());
+        if let Some(content) = hit_map.modal_content {
+            assert_eq!(
+                map_mouse_to_action(
+                    mouse_event(
+                        MouseEventKind::Down(MouseButton::Left),
+                        content.x,
+                        content.y + 1
+                    ),
+                    area,
+                    &state
+                ),
+                Some(Action::ModalClickItem(1))
+            );
+            assert_eq!(
+                map_mouse_to_action(
+                    mouse_event(MouseEventKind::ScrollDown, content.x, content.y),
+                    area,
+                    &state
+                ),
+                Some(Action::ModalScroll { delta: 1 })
+            );
+        }
+
+        // Guarded destructive/blocking modals ignore backdrop clicks
+        for guarded in [
+            ModalState::ConfirmDeleteList {
+                list_id: "L1".to_owned(),
+                list_name: "Rust".to_owned(),
+                repo_count: 2,
+            },
+            ModalState::ConfirmQuit {
+                dirty_count: 1,
+                active_sync: false,
+                active_push: false,
+            },
+            ModalState::AccountAuth {
+                input: String::new(),
+                is_onboarding: true,
+                validating: false,
+                dirty_warning: None,
+                error: None,
+            },
+        ] {
+            state.modal = guarded;
+            assert_eq!(
+                map_mouse_to_action(
+                    mouse_event(MouseEventKind::Down(MouseButton::Left), 1, 2),
+                    area,
+                    &state
+                ),
+                None
+            );
+        }
     }
 }

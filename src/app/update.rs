@@ -1,8 +1,8 @@
 use crate::app::action::{Action, Effect};
 pub use crate::app::modal_update::{DEFAULT_PUSH_PACING_MS, compute_batch_membership_updates};
 use crate::app::modal_update::{
-    handle_modal_backspace, handle_modal_char, handle_modal_confirm, open_manage_lists_modal,
-    set_staged_order,
+    handle_modal_backspace, handle_modal_char, handle_modal_click_item, handle_modal_confirm,
+    handle_modal_scroll, open_manage_lists_modal, set_staged_order,
 };
 use crate::app::state::{AppState, ModalState, PaneFocus, SidebarEntry, SyncStatus, Toast};
 use crate::domain::{ListOrderState, SortMode, SyncProgress, plan_minimal_reorder, swap_adjacent};
@@ -398,6 +398,14 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
             }
             Vec::new()
         }
+        Action::ModalClickItem(index) => {
+            handle_modal_click_item(state, index);
+            Vec::new()
+        }
+        Action::ModalScroll { delta } => {
+            handle_modal_scroll(state, delta);
+            Vec::new()
+        }
         Action::ModalCancel => {
             if let ModalState::ThemePicker { previous, .. } = state.modal {
                 state.theme = previous;
@@ -526,6 +534,100 @@ fn handle_normal_action(state: &mut AppState, action: &Action) -> Vec<Effect> {
         }
         Action::FocusRepos => {
             state.focus = PaneFocus::Repos;
+            Vec::new()
+        }
+        Action::SelectViewRow(idx) => {
+            if *idx < 2 {
+                state.focus = PaneFocus::Lists;
+                if state.selected_sidebar != *idx {
+                    state.selected_sidebar = *idx;
+                    state.selected_repo = 0;
+                    state.selected_repo_ids.clear();
+                    state.filter_query.clear();
+                    state.filter_editing = false;
+                }
+            }
+            Vec::new()
+        }
+        Action::SelectListRow(visible_row) => {
+            state.focus = PaneFocus::Lists;
+            if state.lists.is_empty() {
+                return Vec::new();
+            }
+            let in_views = state.selected_sidebar < 2;
+            let selected_list_idx = if in_views {
+                0
+            } else {
+                state.selected_sidebar.saturating_sub(2)
+            };
+            let page_info = crate::domain::compute_pagination(
+                state.lists.len(),
+                selected_list_idx,
+                state.lists_page_size.max(1),
+            );
+            let page_start = page_info.range_start.saturating_sub(1);
+            let target_list_idx = page_start.saturating_add(*visible_row);
+            if target_list_idx < state.lists.len() {
+                let next_sidebar = target_list_idx.saturating_add(2);
+                if state.selected_sidebar != next_sidebar {
+                    state.selected_sidebar = next_sidebar;
+                    state.selected_repo = 0;
+                    state.selected_repo_ids.clear();
+                    state.filter_query.clear();
+                    state.filter_editing = false;
+                }
+            } else if in_views {
+                state.selected_sidebar = 2;
+                state.selected_repo = 0;
+                state.selected_repo_ids.clear();
+                state.filter_query.clear();
+                state.filter_editing = false;
+            }
+            Vec::new()
+        }
+        Action::SelectRepoRow(visible_row) => {
+            state.focus = PaneFocus::Repos;
+            let total = state.visible_repos().len();
+            if total == 0 {
+                return Vec::new();
+            }
+            let page_info = crate::domain::compute_pagination(
+                total,
+                state.selected_repo,
+                state.repos_page_size.max(1),
+            );
+            let page_start = page_info.range_start.saturating_sub(1);
+            let target_idx = page_start.saturating_add(*visible_row);
+            if target_idx < total {
+                state.selected_repo = target_idx;
+            }
+            Vec::new()
+        }
+        Action::ScrollLists { delta } => {
+            let max_idx = state.sidebar_entries().len().saturating_sub(1);
+            let step = usize::from(delta.unsigned_abs());
+            let next = if *delta < 0 {
+                state.selected_sidebar.saturating_sub(step)
+            } else {
+                state.selected_sidebar.saturating_add(step).min(max_idx)
+            };
+            if next != state.selected_sidebar {
+                state.selected_sidebar = next;
+                state.selected_repo = 0;
+                state.selected_repo_ids.clear();
+                state.filter_query.clear();
+                state.filter_editing = false;
+            }
+            Vec::new()
+        }
+        Action::ScrollRepos { delta } => {
+            let max_idx = state.visible_repos().len().saturating_sub(1);
+            let step = usize::from(delta.unsigned_abs());
+            state.selected_repo = if *delta < 0 {
+                state.selected_repo.saturating_sub(step)
+            } else {
+                state.selected_repo.saturating_add(step).min(max_idx)
+            };
             Vec::new()
         }
         Action::ToggleFocus => {

@@ -70,6 +70,19 @@ pub enum Action {
     ModalToggle,
     ModalConfirm,
     ModalCancel,
+    SelectViewRow(usize),
+    SelectListRow(usize),
+    SelectRepoRow(usize),
+    ScrollLists {
+        delta: i16,
+    },
+    ScrollRepos {
+        delta: i16,
+    },
+    ModalClickItem(usize),
+    ModalScroll {
+        delta: i16,
+    },
     ListCreated(StarList),
     ListUpdated(StarList),
     ListDeleted(String),

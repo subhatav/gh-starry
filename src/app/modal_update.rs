@@ -11,6 +11,93 @@ use crate::export::{
 /// empirically validated above the `100ms` deterministic floor in Feature 001's spike.
 pub const DEFAULT_PUSH_PACING_MS: u64 = 250;
 
+pub(super) fn handle_modal_click_item(state: &mut AppState, index: usize) {
+    match &mut state.modal {
+        ModalState::SortPicker { selected } => {
+            if index < SortMode::ALL.len() {
+                *selected = index;
+            }
+        }
+        ModalState::ManageLists {
+            entries, selected, ..
+        } => {
+            if let Some(entry) = entries.get_mut(index) {
+                *selected = index;
+                entry.state = match entry.state {
+                    TriState::Unchecked | TriState::Indeterminate => TriState::Checked,
+                    TriState::Checked => TriState::Unchecked,
+                };
+            }
+        }
+        ModalState::ThemePicker {
+            cursor_family,
+            cursor_variant,
+            ..
+        } => {
+            if let Some(&family) = crate::domain::ThemeFamily::ALL.get(index) {
+                if *cursor_family == family {
+                    *cursor_variant = cursor_variant.toggle();
+                } else {
+                    *cursor_family = family;
+                }
+                state.theme = crate::domain::ThemeId::new(*cursor_family, *cursor_variant);
+            }
+        }
+        _ => {}
+    }
+}
+
+pub(super) fn handle_modal_scroll(state: &mut AppState, delta: i16) {
+    match &mut state.modal {
+        ModalState::Help { scroll }
+        | ModalState::RepoDetail { scroll }
+        | ModalState::ListDetail { scroll } => {
+            let step = delta.unsigned_abs();
+            if delta < 0 {
+                *scroll = scroll.saturating_sub(step);
+            } else {
+                *scroll = scroll.saturating_add(step);
+            }
+        }
+        ModalState::SortPicker { selected } => {
+            let max_idx = SortMode::ALL.len().saturating_sub(1);
+            if delta < 0 {
+                *selected = selected.saturating_sub(1);
+            } else {
+                *selected = (*selected + 1).min(max_idx);
+            }
+        }
+        ModalState::ManageLists {
+            entries, selected, ..
+        } => {
+            let max_idx = entries.len().saturating_sub(1);
+            if delta < 0 {
+                *selected = selected.saturating_sub(1);
+            } else {
+                *selected = (*selected + 1).min(max_idx);
+            }
+        }
+        ModalState::ThemePicker {
+            cursor_family,
+            cursor_variant,
+            ..
+        } => {
+            let all = crate::domain::ThemeFamily::ALL;
+            let idx = all.iter().position(|f| f == cursor_family).unwrap_or(0);
+            let next_idx = if delta < 0 {
+                idx.saturating_sub(1)
+            } else {
+                (idx + 1).min(all.len().saturating_sub(1))
+            };
+            if let Some(&family) = all.get(next_idx) {
+                *cursor_family = family;
+                state.theme = crate::domain::ThemeId::new(*cursor_family, *cursor_variant);
+            }
+        }
+        _ => {}
+    }
+}
+
 pub(super) fn open_manage_lists_modal(state: &mut AppState) {
     if state.mutation_in_flight {
         state.toast = Some(Toast::info("Mutation already in flight..."));
