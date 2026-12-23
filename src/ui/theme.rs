@@ -460,6 +460,34 @@ impl ThemePalette {
     pub fn animation_accent_style(&self) -> Style {
         Style::default().fg(self.animation_accent)
     }
+
+    /// Semantic modal footer key-hint style for primary confirm actions (`[Enter]`, `[y]`).
+    #[must_use]
+    pub fn key_hint_primary_style(&self) -> Style {
+        Style::default()
+            .fg(self.accent)
+            .add_modifier(Modifier::BOLD)
+    }
+
+    /// Semantic modal footer key-hint style for destructive actions (`[Enter]` Delete, `[q]` Force Quit).
+    #[must_use]
+    pub fn key_hint_destructive_style(&self) -> Style {
+        Style::default().fg(self.error).add_modifier(Modifier::BOLD)
+    }
+
+    /// Semantic modal footer key-hint style for cancel/dismiss actions (`[Esc]`, `[n]`).
+    #[must_use]
+    pub fn key_hint_cancel_style(&self) -> Style {
+        Style::default()
+            .fg(self.text_muted)
+            .add_modifier(Modifier::BOLD)
+    }
+
+    /// Semantic modal footer key-hint style for navigation/toggle keys (`[j/k]`, `[Tab]`, `[Space]`).
+    #[must_use]
+    pub fn key_hint_nav_style(&self) -> Style {
+        Style::default().fg(self.info)
+    }
 }
 
 /// Returns the platform-appropriate reorder key token for the Bottom Ribbon.

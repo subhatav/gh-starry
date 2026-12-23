@@ -2,7 +2,7 @@ use ratatui::Frame;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
-use super::render_paragraph_modal;
+use super::{ModalKeyHint, render_scrollable_modal_with_hints};
 use crate::domain::{ThemeFamily, ThemeId, ThemeVariant};
 use crate::ui::theme::{self, ThemePalette};
 
@@ -81,24 +81,19 @@ pub(super) fn render_theme_picker(
         lines.push(Line::from(spans));
     }
 
-    lines.push(Line::from(""));
-    lines.push(Line::from(vec![
-        Span::styled("[↑/↓ j/k] ", palette.key_hint()),
-        Span::raw("Theme  "),
-        Span::styled("[←/→ h/l] ", palette.key_hint()),
-        Span::raw("Dark/Light"),
-    ]));
-    lines.push(Line::from(vec![
-        Span::styled("[Enter] ", palette.success_style()),
-        Span::raw("Apply  "),
-        Span::styled("[Esc] ", palette.key_hint()),
-        Span::raw("Revert"),
-    ]));
+    let hints = [
+        ModalKeyHint::nav("j/k", "Theme"),
+        ModalKeyHint::nav("h/l", "Dark/Light"),
+        ModalKeyHint::primary("Enter", "Apply"),
+        ModalKeyHint::cancel("Esc", "Revert"),
+    ];
 
-    render_paragraph_modal(
+    render_scrollable_modal_with_hints(
         frame,
         " Theme Picker ",
         lines,
+        0,
+        &hints,
         palette.modal_border(),
         palette,
     );

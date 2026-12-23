@@ -1,7 +1,7 @@
 use ratatui::Frame;
 use ratatui::text::{Line, Span};
 
-use super::render_scrollable_modal;
+use super::{ModalKeyHint, render_scrollable_modal_with_hints};
 use crate::ui::theme::{self, ThemePalette};
 
 struct HelpEntry {
@@ -125,10 +125,11 @@ pub(super) fn build_help_lines(palette: &ThemePalette) -> Vec<Line<'static>> {
         if idx > 0 {
             lines.push(Line::from(""));
         }
-        lines.push(Line::from(Span::styled(
-            section.title,
-            palette.modal_border(),
-        )));
+        let rule_len = 36usize.saturating_sub(section.title.chars().count() + 3);
+        lines.push(Line::from(vec![
+            Span::styled(format!("▸ {} ", section.title), palette.section_label()),
+            Span::styled("─".repeat(rule_len), palette.muted()),
+        ]));
         for entry in section.entries {
             let key_width = Span::raw(entry.keys).width();
             let pad = max_key_width.saturating_sub(key_width) + GUTTER;
@@ -145,18 +146,16 @@ pub(super) fn build_help_lines(palette: &ThemePalette) -> Vec<Line<'static>> {
 
 pub(super) fn render_help_modal(frame: &mut Frame, scroll: u16, palette: &ThemePalette) {
     let lines = build_help_lines(palette);
-    let footer = Line::from(vec![
-        Span::styled("[j/k] ", palette.key_hint()),
-        Span::raw("Scroll  "),
-        Span::styled("[?/Esc/q] ", palette.key_hint()),
-        Span::raw("Close"),
-    ]);
-    render_scrollable_modal(
+    let hints = [
+        ModalKeyHint::nav("j/k", "Scroll"),
+        ModalKeyHint::cancel("?/Esc/q", "Close"),
+    ];
+    render_scrollable_modal_with_hints(
         frame,
-        " Help ",
+        " Help — Keybindings ",
         lines,
         scroll,
-        Some(footer),
+        &hints,
         palette.modal_border(),
         palette,
     );

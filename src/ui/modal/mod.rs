@@ -19,6 +19,123 @@ use crate::app::{AppState, ModalState};
 use crate::domain::SortMode;
 use crate::ui::theme::ThemePalette;
 
+/// Semantic role of a modal footer key hint.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyHintKind {
+    Primary,
+    Destructive,
+    Cancel,
+    Navigation,
+}
+
+/// One standardized keycap + action label entry for a modal footer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ModalKeyHint {
+    pub key: &'static str,
+    pub label: &'static str,
+    pub kind: KeyHintKind,
+}
+
+impl ModalKeyHint {
+    #[must_use]
+    pub const fn primary(key: &'static str, label: &'static str) -> Self {
+        Self {
+            key,
+            label,
+            kind: KeyHintKind::Primary,
+        }
+    }
+
+    #[must_use]
+    pub const fn destructive(key: &'static str, label: &'static str) -> Self {
+        Self {
+            key,
+            label,
+            kind: KeyHintKind::Destructive,
+        }
+    }
+
+    #[must_use]
+    pub const fn cancel(key: &'static str, label: &'static str) -> Self {
+        Self {
+            key,
+            label,
+            kind: KeyHintKind::Cancel,
+        }
+    }
+
+    #[must_use]
+    pub const fn nav(key: &'static str, label: &'static str) -> Self {
+        Self {
+            key,
+            label,
+            kind: KeyHintKind::Navigation,
+        }
+    }
+
+    #[must_use]
+    fn display_width(self) -> usize {
+        // "[{key}] {label}"
+        self.key
+            .chars()
+            .count()
+            .saturating_add(3)
+            .saturating_add(self.label.chars().count())
+    }
+}
+
+/// Renders the standardized modal footer:
+/// - A subtle top horizontal divider (`─`) separating modal body from footer
+/// - Adaptive single-line layout that wraps cleanly to balanced multi-line rows when narrow
+/// - Bracketed keycaps (`[Enter]`, `[Esc]`) with semantic theme colors
+#[must_use]
+pub fn render_modal_footer(
+    hints: &[ModalKeyHint],
+    inner_width: u16,
+    palette: &ThemePalette,
+) -> Vec<Line<'static>> {
+    let max_w = usize::from(inner_width.max(1));
+    let divider = Line::from(Span::styled("─".repeat(max_w), palette.border_unfocused()));
+    if hints.is_empty() {
+        return vec![divider];
+    }
+
+    let mut lines = vec![divider];
+    let mut current_spans: Vec<Span<'static>> = Vec::new();
+    let mut current_w: usize = 0;
+
+    for &hint in hints {
+        let hint_w = hint.display_width();
+        let sep_w = if current_spans.is_empty() { 0 } else { 2 };
+        if !current_spans.is_empty()
+            && current_w.saturating_add(sep_w).saturating_add(hint_w) > max_w
+        {
+            lines.push(Line::from(std::mem::take(&mut current_spans)));
+            current_w = 0;
+        }
+        if !current_spans.is_empty() {
+            current_spans.push(Span::raw("  "));
+            current_w = current_w.saturating_add(2);
+        }
+        let key_style = match hint.kind {
+            KeyHintKind::Primary => palette.key_hint_primary_style(),
+            KeyHintKind::Destructive => palette.key_hint_destructive_style(),
+            KeyHintKind::Cancel => palette.key_hint_cancel_style(),
+            KeyHintKind::Navigation => palette.key_hint_nav_style(),
+        };
+        current_spans.push(Span::styled(format!("[{}]", hint.key), key_style));
+        current_spans.push(Span::raw(" "));
+        current_spans.push(Span::styled(hint.label, palette.muted()));
+        current_w = current_w.saturating_add(hint_w);
+    }
+
+    if !current_spans.is_empty() {
+        lines.push(Line::from(current_spans));
+    }
+
+    lines
+}
+
 /// Pure computed modal geometry derived from content dimensions and terminal bounds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ModalDimensions {
@@ -200,9 +317,15 @@ pub fn render(frame: &mut Frame, state: &AppState, palette: &ThemePalette) {
             *total_api_calls,
             palette,
         ),
-        ModalState::PushInProgress(progress) => render_push_in_progress(frame, progress, palette),
-        ModalState::ConfirmQuit { dirty_count } => {
-            render_confirm_quit(frame, *dirty_count, palette);
+        ModalState::PushInProgress(progress) => {
+            render_push_in_progress(frame, state, progress, palette);
+        }
+        ModalState::ConfirmQuit {
+            dirty_count,
+            active_sync,
+            active_push,
+        } => {
+            render_confirm_quit(frame, *dirty_count, *active_sync, *active_push, palette);
         }
         ModalState::Export {
             scope,
@@ -344,14 +467,78 @@ pub(super) fn render_scrollable_modal(
     }
 }
 
-pub(super) fn render_paragraph_modal(
+/// Renders a centered, content-fitted modal with rounded borders, safe terminal clamping,
+/// optional vertical scrolling, and a standardized adaptive keycap footer (`─` divider + hints).
+pub(super) fn render_scrollable_modal_with_hints(
     frame: &mut Frame,
     title: &str,
     lines: Vec<Line<'_>>,
+    scroll: u16,
+    hints: &[ModalKeyHint],
     border_style: ratatui::style::Style,
     palette: &ThemePalette,
 ) {
-    render_scrollable_modal(frame, title, lines, 0, None, border_style, palette);
+    let single_line_hints_w: usize = hints
+        .iter()
+        .enumerate()
+        .map(|(i, h)| h.display_width().saturating_add(if i == 0 { 0 } else { 2 }))
+        .sum();
+    let natural_w =
+        max_line_width(&lines).max(u16::try_from(single_line_hints_w).unwrap_or(u16::MAX));
+    let probe = compute_modal_rect(title, natural_w, 1, frame.area());
+    // Horizontal padding takes 2 cols inside the border
+    let footer_inner_w = probe.inner_width.saturating_sub(2).max(1);
+    let footer_lines = render_modal_footer(hints, footer_inner_w, palette);
+    let footer_h = u16::try_from(footer_lines.len()).unwrap_or(2);
+    let body_rows = lines_wrapped_height(&lines, footer_inner_w);
+    let dims = compute_modal_rect(
+        title,
+        natural_w.saturating_add(2),
+        body_rows.saturating_add(footer_h),
+        frame.area(),
+    );
+
+    let body_height = dims.inner_height.saturating_sub(footer_h).max(1);
+    let max_scroll = body_rows.saturating_sub(body_height);
+    let clamped_scroll = scroll.min(max_scroll);
+
+    let mut block = Block::default()
+        .title(title)
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(border_style)
+        .padding(ratatui::widgets::Padding::horizontal(1))
+        .style(palette.surface_elevated_style());
+
+    if max_scroll > 0 {
+        let up = if clamped_scroll > 0 { "↑" } else { " " };
+        let down = if clamped_scroll < max_scroll {
+            "↓"
+        } else {
+            " "
+        };
+        let scroll_cue = format!(
+            " {up}{down} {}/{} ",
+            clamped_scroll.saturating_add(1),
+            max_scroll.saturating_add(1),
+        );
+        block =
+            block.title_top(Line::from(Span::styled(scroll_cue, palette.muted())).right_aligned());
+    }
+
+    frame.render_widget(Clear, dims.rect);
+    let inner = block.inner(dims.rect);
+    frame.render_widget(block, dims.rect);
+
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Min(1), Constraint::Length(footer_h)])
+        .split(inner);
+    let body = Paragraph::new(lines)
+        .wrap(Wrap { trim: true })
+        .scroll((clamped_scroll, 0));
+    frame.render_widget(body, chunks[0]);
+    frame.render_widget(Paragraph::new(footer_lines), chunks[1]);
 }
 
 fn render_confirm_delete(
@@ -368,18 +555,17 @@ fn render_confirm_delete(
             "Repositories will NOT be unstarred.",
             palette.muted(),
         )),
-        Line::from(""),
-        Line::from(vec![
-            Span::styled("[Enter/y] ", palette.error_style()),
-            Span::raw("Confirm Delete   "),
-            Span::styled("[Esc/n] ", palette.key_hint()),
-            Span::raw("Cancel"),
-        ]),
     ];
-    render_paragraph_modal(
+    let hints = [
+        ModalKeyHint::destructive("Enter/y", "Confirm Delete"),
+        ModalKeyHint::cancel("Esc/n", "Cancel"),
+    ];
+    render_scrollable_modal_with_hints(
         frame,
         " Confirm Delete ",
         lines,
+        0,
+        &hints,
         palette.error_style(),
         palette,
     );
@@ -387,26 +573,29 @@ fn render_confirm_delete(
 
 fn render_sort_picker(frame: &mut Frame, selected: usize, palette: &ThemePalette) {
     let title = " Sort Star List ";
-    let hints_line = Line::from(vec![
-        Span::styled("[j/k] ", palette.key_hint()),
-        Span::raw("Nav  "),
-        Span::styled("[Enter] ", palette.key_hint()),
-        Span::raw("Apply  "),
-        Span::styled("[Esc] ", palette.key_hint()),
-        Span::raw("Cancel"),
-    ]);
+    let hints = [
+        ModalKeyHint::nav("j/k", "Nav"),
+        ModalKeyHint::primary("Enter", "Apply"),
+        ModalKeyHint::cancel("Esc", "Cancel"),
+    ];
     let longest_item = SortMode::ALL
         .iter()
         .map(|m| m.label().chars().count().saturating_add(4))
         .max()
         .unwrap_or(20);
-    let hints_w = hints_line
-        .spans
+    let hints_w: usize = hints
         .iter()
-        .map(|s| s.content.chars().count())
-        .sum::<usize>();
-    let content_w = u16::try_from(longest_item.max(hints_w)).unwrap_or(u16::MAX);
-    let content_h = u16::try_from(SortMode::ALL.len().saturating_add(2)).unwrap_or(u16::MAX);
+        .enumerate()
+        .map(|(i, h)| h.display_width().saturating_add(if i == 0 { 0 } else { 2 }))
+        .sum();
+    let content_w = u16::try_from(longest_item.max(hints_w).saturating_add(2)).unwrap_or(u16::MAX);
+    let probe = compute_modal_rect(title, content_w, 1, frame.area());
+    let footer_lines =
+        render_modal_footer(&hints, probe.inner_width.saturating_sub(2).max(1), palette);
+    let footer_h = u16::try_from(footer_lines.len()).unwrap_or(2);
+    let content_h = u16::try_from(SortMode::ALL.len())
+        .unwrap_or(u16::MAX)
+        .saturating_add(footer_h);
     let dims = compute_modal_rect(title, content_w, content_h, frame.area());
 
     frame.render_widget(Clear, dims.rect);
@@ -421,7 +610,7 @@ fn render_sort_picker(frame: &mut Frame, selected: usize, palette: &ThemePalette
     frame.render_widget(block, dims.rect);
     let chunks = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Min(1), Constraint::Length(1)])
+        .constraints([Constraint::Min(1), Constraint::Length(footer_h)])
         .split(inner);
 
     let items: Vec<ListItem> = SortMode::ALL
@@ -434,7 +623,7 @@ fn render_sort_picker(frame: &mut Frame, selected: usize, palette: &ThemePalette
         .highlight_style(palette.highlight_focused())
         .highlight_symbol("▸ ");
     frame.render_stateful_widget(list, chunks[0], &mut list_state);
-    frame.render_widget(Paragraph::new(hints_line), chunks[1]);
+    frame.render_widget(Paragraph::new(footer_lines), chunks[1]);
 }
 
 fn render_confirm_push(
@@ -468,18 +657,17 @@ fn render_confirm_push(
             "{moves_len} repo(s) to move = {total_api_calls} API calls"
         )),
         rate_line,
-        Line::from(""),
-        Line::from(vec![
-            Span::styled("[Enter/y] ", palette.success_style()),
-            Span::raw("Confirm Push   "),
-            Span::styled("[Esc/n] ", palette.key_hint()),
-            Span::raw("Cancel"),
-        ]),
     ];
-    render_paragraph_modal(
+    let hints = [
+        ModalKeyHint::primary("Enter/y", "Confirm Push"),
+        ModalKeyHint::cancel("Esc/n", "Cancel"),
+    ];
+    render_scrollable_modal_with_hints(
         frame,
         " Confirm Push Order ",
         lines,
+        0,
+        &hints,
         palette.modal_border(),
         palette,
     );
@@ -487,35 +675,51 @@ fn render_confirm_push(
 
 fn render_push_in_progress(
     frame: &mut Frame,
+    state: &AppState,
     progress: &crate::app::PushProgress,
     palette: &ThemePalette,
 ) {
-    let title = format!(" Pushing [{}] ", progress.list_name);
+    let title = format!(
+        " {} Pushing [{}] ",
+        state.spinner_glyph(),
+        progress.list_name
+    );
     let info_text = format!(
         "Moving ({}/{}): {}",
         progress.completed, progress.total, progress.current_repo
     );
+    let hints = [ModalKeyHint::destructive("Ctrl+C", "Force Quit")];
     let info_w = u16::try_from(info_text.chars().count()).unwrap_or(u16::MAX);
-    let probe = compute_modal_rect(&title, info_w, 5, frame.area());
-    let info_rows = wrapped_line_count(&info_text, probe.inner_width);
-    // info_rows + fixed 3-row Gauge widget height
-    let dims = compute_modal_rect(&title, info_w, info_rows.saturating_add(3), frame.area());
+    let probe = compute_modal_rect(&title, info_w.saturating_add(2), 7, frame.area());
+    let footer_lines =
+        render_modal_footer(&hints, probe.inner_width.saturating_sub(2).max(1), palette);
+    let footer_h = u16::try_from(footer_lines.len()).unwrap_or(2);
+    let info_rows = wrapped_line_count(&info_text, probe.inner_width.saturating_sub(2).max(1));
+    let dims = compute_modal_rect(
+        &title,
+        info_w.saturating_add(2),
+        info_rows.saturating_add(3).saturating_add(footer_h),
+        frame.area(),
+    );
 
     frame.render_widget(Clear, dims.rect);
-    frame.render_widget(
-        Block::default()
-            .title(title)
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .border_style(palette.loading_style())
-            .style(palette.surface_elevated_style()),
-        dims.rect,
-    );
+    let block = Block::default()
+        .title(title)
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(palette.loading_style())
+        .padding(ratatui::widgets::Padding::horizontal(1))
+        .style(palette.surface_elevated_style());
+    let inner = block.inner(dims.rect);
+    frame.render_widget(block, dims.rect);
     let chunks = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Min(1), Constraint::Length(3)])
-        .margin(1)
-        .split(dims.rect);
+        .constraints([
+            Constraint::Min(1),
+            Constraint::Length(3),
+            Constraint::Length(footer_h),
+        ])
+        .split(inner);
 
     let info = Paragraph::new(info_text).wrap(Wrap { trim: true });
     frame.render_widget(info, chunks[0]);
@@ -531,29 +735,48 @@ fn render_push_in_progress(
         .ratio(ratio)
         .label(format!("{}/{}", progress.completed, progress.total));
     frame.render_widget(gauge, chunks[1]);
+    frame.render_widget(Paragraph::new(footer_lines), chunks[2]);
 }
 
-fn render_confirm_quit(frame: &mut Frame, dirty_count: usize, palette: &ThemePalette) {
-    let lines = vec![
-        Line::from(format!(
+fn render_confirm_quit(
+    frame: &mut Frame,
+    dirty_count: usize,
+    active_sync: bool,
+    active_push: bool,
+    palette: &ThemePalette,
+) {
+    let mut lines = Vec::new();
+    if dirty_count > 0 {
+        lines.push(Line::from(format!(
             "You have {dirty_count} Star List(s) with unpushed local order."
-        )),
-        Line::from(Span::styled(
-            "Quitting now will discard all unpushed reorders.",
-            palette.muted(),
-        )),
-        Line::from(""),
-        Line::from(vec![
-            Span::styled("[Enter/y] ", palette.error_style()),
-            Span::raw("Discard & Quit   "),
-            Span::styled("[Esc/n] ", palette.key_hint()),
-            Span::raw("Stay"),
-        ]),
+        )));
+    }
+    if active_push {
+        lines.push(Line::from(Span::styled(
+            "A list reorder push to GitHub.com is currently in progress.",
+            palette.error_style(),
+        )));
+    }
+    if active_sync {
+        lines.push(Line::from(Span::styled(
+            "A background sync with GitHub.com is currently in progress.",
+            palette.loading_style(),
+        )));
+    }
+    lines.push(Line::from(Span::styled(
+        "Quitting now will discard unpushed reorders or stop active operations.",
+        palette.muted(),
+    )));
+    let hints = [
+        ModalKeyHint::destructive("Enter/y/q", "Quit"),
+        ModalKeyHint::cancel("Esc/n", "Stay"),
     ];
-    render_paragraph_modal(
+    render_scrollable_modal_with_hints(
         frame,
-        " Unsaved Order Changes ",
+        " Confirm Quit ",
         lines,
+        0,
+        &hints,
         palette.error_style(),
         palette,
     );
@@ -919,7 +1142,11 @@ mod tests {
             ModalState::RepoDetail { scroll: 5 },
             ModalState::ListDetail { scroll: 5 },
             ModalState::Help { scroll: 5 },
-            ModalState::ConfirmQuit { dirty_count: 1 },
+            ModalState::ConfirmQuit {
+                dirty_count: 1,
+                active_sync: false,
+                active_push: false,
+            },
         ] {
             state.modal = modal;
             for (w, h) in [(10, 6), (20, 8), (40, 12), (120, 40)] {
@@ -929,5 +1156,25 @@ mod tests {
                     .expect("draw");
             }
         }
+    }
+
+    #[test]
+    fn modal_footer_renders_divider_single_line_and_wraps_when_narrow() {
+        let palette = crate::ui::theme::palette(crate::domain::ThemeId::default());
+        let hints = [
+            ModalKeyHint::primary("Enter", "Confirm"),
+            ModalKeyHint::destructive("q/Ctrl+C", "Force Quit"),
+            ModalKeyHint::cancel("Esc", "Cancel"),
+        ];
+
+        // Wide: divider + 1 single line of hints
+        let wide = render_modal_footer(&hints, 80, &palette);
+        assert_eq!(wide.len(), 2);
+        assert!(wide[0].to_string().contains('─'));
+
+        // Narrow: divider + wrapped multi-line hints
+        let narrow = render_modal_footer(&hints, 24, &palette);
+        assert!(narrow.len() >= 3);
+        assert!(narrow[0].to_string().contains('─'));
     }
 }
