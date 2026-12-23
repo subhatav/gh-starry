@@ -269,6 +269,23 @@ pub(super) fn compute_paragraph_modal_dims(
     compute_modal_rect(title, natural_w, wrapped_h, terminal_area)
 }
 
+#[must_use]
+fn compute_paragraph_modal_dims_with_footer(
+    title: &str,
+    lines: &[Line<'_>],
+    footer: Option<&Line<'_>>,
+    terminal_area: Rect,
+) -> ModalDimensions {
+    let footer_w = footer.map_or(0, |f| u16::try_from(f.width()).unwrap_or(u16::MAX));
+    let natural_w = max_line_width(lines).max(footer_w);
+    let probe = compute_modal_rect(title, natural_w, 1, terminal_area);
+    let footer_h = footer.map_or(0, |f| {
+        lines_wrapped_height(std::slice::from_ref(f), probe.inner_width)
+    });
+    let wrapped_h = lines_wrapped_height(lines, probe.inner_width).saturating_add(footer_h);
+    compute_modal_rect(title, natural_w, wrapped_h, terminal_area)
+}
+
 /// Computes `(modal_outer_rect, modal_selectable_content_rect)` for the currently active modal
 /// using the exact same `compute_modal_rect` sizing rules as `modal::render`.
 ///
@@ -550,11 +567,8 @@ pub(super) fn render_scrollable_modal(
     border_style: ratatui::style::Style,
     palette: &ThemePalette,
 ) {
-    let mut probe_lines = lines.clone();
-    if let Some(ref footer_line) = footer {
-        probe_lines.push(footer_line.clone());
-    }
-    let dims = compute_paragraph_modal_dims(title, &probe_lines, frame.area());
+    let dims =
+        compute_paragraph_modal_dims_with_footer(title, &lines, footer.as_ref(), frame.area());
 
     let reserved_footer = u16::from(footer.is_some());
     let body_height = dims.inner_height.saturating_sub(reserved_footer).max(1);

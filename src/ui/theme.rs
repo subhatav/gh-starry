@@ -49,11 +49,7 @@ pub struct ThemePalette {
     pub unsaved_pill_bg: Color,
     pub unsaved_pill_fg: Color,
 
-    // Future interactive & animation states
-    pub hover_bg: Color,
-    pub hover_fg: Color,
-    pub active_press_bg: Color,
-    pub active_press_fg: Color,
+    // Animation accent
     pub animation_accent: Color,
 }
 
@@ -89,10 +85,6 @@ const GITHUB_DARK: ThemePalette = ThemePalette {
     selection_pill_fg: Color::Rgb(13, 17, 23),
     unsaved_pill_bg: Color::Rgb(210, 153, 34),
     unsaved_pill_fg: Color::Rgb(13, 17, 23),
-    hover_bg: Color::Rgb(28, 33, 40),
-    hover_fg: Color::Rgb(230, 237, 243),
-    active_press_bg: Color::Rgb(56, 139, 253),
-    active_press_fg: Color::Rgb(255, 255, 255),
     animation_accent: Color::Rgb(165, 214, 255),
 };
 
@@ -128,10 +120,6 @@ const GITHUB_LIGHT: ThemePalette = ThemePalette {
     selection_pill_fg: Color::Rgb(255, 255, 255),
     unsaved_pill_bg: Color::Rgb(191, 135, 0),
     unsaved_pill_fg: Color::Rgb(255, 255, 255),
-    hover_bg: Color::Rgb(243, 244, 246),
-    hover_fg: Color::Rgb(31, 35, 40),
-    active_press_bg: Color::Rgb(5, 80, 174),
-    active_press_fg: Color::Rgb(255, 255, 255),
     animation_accent: Color::Rgb(33, 139, 255),
 };
 
@@ -167,10 +155,6 @@ const GRUVBOX_DARK: ThemePalette = ThemePalette {
     selection_pill_fg: Color::Rgb(40, 40, 40),
     unsaved_pill_bg: Color::Rgb(254, 128, 25),
     unsaved_pill_fg: Color::Rgb(40, 40, 40),
-    hover_bg: Color::Rgb(60, 56, 54),
-    hover_fg: Color::Rgb(235, 219, 178),
-    active_press_bg: Color::Rgb(215, 153, 33),
-    active_press_fg: Color::Rgb(40, 40, 40),
     animation_accent: Color::Rgb(142, 192, 124),
 };
 
@@ -206,10 +190,6 @@ const GRUVBOX_LIGHT: ThemePalette = ThemePalette {
     selection_pill_fg: Color::Rgb(251, 241, 199),
     unsaved_pill_bg: Color::Rgb(181, 118, 20),
     unsaved_pill_fg: Color::Rgb(251, 241, 199),
-    hover_bg: Color::Rgb(235, 219, 178),
-    hover_fg: Color::Rgb(60, 56, 54),
-    active_press_bg: Color::Rgb(66, 123, 88),
-    active_press_fg: Color::Rgb(251, 241, 199),
     animation_accent: Color::Rgb(175, 58, 3),
 };
 
@@ -440,22 +420,7 @@ impl ThemePalette {
             .add_modifier(Modifier::BOLD)
     }
 
-    /// Future-ready pointer/hover highlight style.
-    #[must_use]
-    pub fn hover_style(&self) -> Style {
-        Style::default().bg(self.hover_bg).fg(self.hover_fg)
-    }
-
-    /// Future-ready active/pressed interactive style.
-    #[must_use]
-    pub fn active_press_style(&self) -> Style {
-        Style::default()
-            .bg(self.active_press_bg)
-            .fg(self.active_press_fg)
-            .add_modifier(Modifier::BOLD)
-    }
-
-    /// Future-ready subtle animation/progress accent style.
+    /// Subtle animation/progress accent style.
     #[must_use]
     pub fn animation_accent_style(&self) -> Style {
         Style::default().fg(self.animation_accent)
@@ -548,14 +513,6 @@ mod tests {
                 p.highlight_unfocused_bg, p.highlight_unfocused_fg,
                 "{id:?} unfocused highlight bg == fg"
             );
-            assert_ne!(p.hover_bg, p.hover_fg, "{id:?} hover bg == fg");
-            assert_ne!(
-                p.active_press_bg, p.active_press_fg,
-                "{id:?} active_press bg == fg"
-            );
-            // Verify future-ready helper methods resolve cleanly.
-            assert_eq!(p.hover_style().fg, Some(p.hover_fg));
-            assert_eq!(p.active_press_style().fg, Some(p.active_press_fg));
             assert_eq!(p.animation_accent_style().fg, Some(p.animation_accent));
         }
     }
