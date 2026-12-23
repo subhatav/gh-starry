@@ -11,52 +11,37 @@ use crate::ui::theme;
 #[allow(clippy::too_many_lines)]
 pub fn render(frame: &mut Frame, area: Rect, state: &AppState, visible: &[&Repository]) {
     let focused = state.focus == PaneFocus::Repos;
-    let selected_suffix = if state.selected_repo_ids.is_empty() {
-        String::new()
-    } else {
-        format!(" [{} selected]", state.selected_repo_ids.len())
-    };
-    let filter_suffix = if state.filter_editing {
-        format!(" [/{}_]", state.filter_query)
-    } else if !state.filter_query.is_empty() {
-        format!(" [/{}]", state.filter_query)
-    } else {
-        String::new()
-    };
-    let order_label = state.active_list_order_state().label();
     let active_title = match state.active_sidebar_entry() {
-        SidebarEntry::AllStars => {
-            format!(
-                " All Stars ({}) · {order_label}{filter_suffix}{selected_suffix} ",
-                visible.len()
-            )
-        }
-        SidebarEntry::Uncategorized => {
-            format!(
-                " Uncategorized ({}) · {order_label}{filter_suffix}{selected_suffix} ",
-                visible.len()
-            )
-        }
+        SidebarEntry::AllStars => format!(" All Stars ({}) ", visible.len()),
+        SidebarEntry::Uncategorized => format!(" Uncategorized ({}) ", visible.len()),
         SidebarEntry::List(idx) => {
             if let Some(list) = state.lists.get(idx) {
-                let dirty_suffix = if state.is_list_dirty(&list.id) {
-                    " *unsaved order"
-                } else {
-                    ""
-                };
-                format!(
-                    " [{}] ({}) · {order_label}{dirty_suffix}{filter_suffix}{selected_suffix} ",
-                    list.name,
-                    visible.len()
-                )
+                format!(" [{}] ({}) ", list.name, visible.len())
             } else {
-                format!(
-                    " [List] ({}) · {order_label}{filter_suffix}{selected_suffix} ",
-                    visible.len()
-                )
+                format!(" [List] ({}) ", visible.len())
             }
         }
     };
+
+    let mut bottom_badges: Vec<String> = Vec::new();
+    let is_dirty = state.active_list_is_dirty();
+    if let Some(badge) = state.active_list_order_state().compact_badge() {
+        if is_dirty {
+            bottom_badges.push(format!("{badge} *unsaved"));
+        } else {
+            bottom_badges.push(badge.to_owned());
+        }
+    } else if is_dirty {
+        bottom_badges.push("*unsaved".to_owned());
+    }
+    if state.filter_editing {
+        bottom_badges.push(format!("[/{}_]", state.filter_query));
+    } else if !state.filter_query.is_empty() {
+        bottom_badges.push(format!("[/{}]", state.filter_query));
+    }
+    if !state.selected_repo_ids.is_empty() {
+        bottom_badges.push(format!("[{} selected]", state.selected_repo_ids.len()));
+    }
 
     let visible_rows = usize::from(area.height.saturating_sub(3)).max(1);
     let page_info = compute_pagination(visible.len(), state.selected_repo, visible_rows);
@@ -67,6 +52,10 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState, visible: &[&Repos
     let mut block = theme::rounded_block(&active_title, focused);
     if let Some(indicator) = format_page_indicator(&page_info, available_right) {
         block = block.title_top(Line::from(format!(" {indicator} ")).right_aligned());
+    }
+    if !bottom_badges.is_empty() {
+        let joined = bottom_badges.join(" ");
+        block = block.title_bottom(Line::from(format!(" {joined} ")).left_aligned());
     }
 
     if state.sync_status == SyncStatus::Loading && !state.has_synced_once && visible.is_empty() {
@@ -256,5 +245,68 @@ mod tests {
         assert!(text.contains("Page 2/3 · 11-20 of 30"));
         assert!(text.contains("org/repo-11"));
         assert!(!text.contains("org/repo-1 "));
+    }
+
+    fn row_text(terminal: &Terminal<TestBackend>, y: u16) -> String {
+        let buf = terminal.backend().buffer();
+        (0..buf.area.width).map(|x| buf[(x, y)].symbol()).collect()
+    }
+
+    #[test]
+    fn top_border_shows_only_name_count_pagination_and_bottom_left_shows_badges() {
+        use crate::domain::{ListOrderState, SortMode, StarList};
+
+        let mut state = AppState::new();
+        state.repos.push(make_repo(1));
+        state.repos.push(make_repo(2));
+        state.lists.push(StarList {
+            id: "L1".to_owned(),
+            name: "Rust TUI".to_owned(),
+            description: None,
+            is_private: false,
+            repo_ids: vec!["R1".to_owned(), "R2".to_owned()],
+        });
+        state.selected_sidebar = 2; // L1
+
+        let backend = TestBackend::new(80, 10);
+        let mut terminal = Terminal::new(backend).expect("test backend");
+
+        // Default GitHubOrder, no filter, no selection: clean top & bottom borders
+        terminal
+            .draw(|f| render(f, f.area(), &state, &state.visible_repos()))
+            .expect("draw default");
+        let top = row_text(&terminal, 0);
+        let bottom = row_text(&terminal, 9);
+        assert!(top.contains("[Rust TUI] (2)"));
+        assert!(!top.contains("GitHub Order"));
+        assert!(!bottom.contains("GitHub"));
+        assert!(!bottom.contains("selected"));
+
+        // Non-default sort + dirty + filter + selection -> bottom-left only
+        state.list_orders.insert(
+            "L1".to_owned(),
+            ListOrderState::Sorted {
+                mode: SortMode::Stars,
+                reversed: false,
+            },
+        );
+        state
+            .staged_orders
+            .insert("L1".to_owned(), vec!["R2".to_owned(), "R1".to_owned()]);
+        state.filter_query = "repo".to_owned();
+        state.selected_repo_ids.insert("R1".to_owned());
+
+        terminal
+            .draw(|f| render(f, f.area(), &state, &state.visible_repos()))
+            .expect("draw badges");
+        let top = row_text(&terminal, 0);
+        let bottom = row_text(&terminal, 9);
+        assert!(top.contains("[Rust TUI] (2)"));
+        assert!(!top.contains("Stars"));
+        assert!(!top.contains("[/repo]"));
+        assert!(!top.contains("selected"));
+        assert!(bottom.contains("Stars ↓ *unsaved"));
+        assert!(bottom.contains("[/repo]"));
+        assert!(bottom.contains("[1 selected]"));
     }
 }

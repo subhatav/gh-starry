@@ -89,6 +89,7 @@ query FetchStarredRepos($reposCursor: String) {
           nameWithOwner
           description
           stargazerCount
+          pushedAt
           updatedAt
           url
           primaryLanguage {
@@ -291,6 +292,7 @@ pub struct RepositoryNodeDto {
     pub name_with_owner: String,
     pub description: Option<String>,
     pub stargazer_count: u64,
+    pub pushed_at: Option<String>,
     pub updated_at: String,
     pub url: String,
     pub primary_language: Option<LanguageDto>,

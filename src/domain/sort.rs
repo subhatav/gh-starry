@@ -83,6 +83,57 @@ impl ListOrderState {
         }
     }
 
+    /// Compact badge for the Repos pane bottom-left border; `None` in default `GitHubOrder`.
+    #[must_use]
+    pub const fn compact_badge(self) -> Option<&'static str> {
+        match self {
+            Self::GitHubOrder => None,
+            Self::GitHubOrderReversed => Some("GitHub ↑"),
+            Self::Sorted {
+                mode: SortMode::Stars,
+                reversed: false,
+            } => Some("Stars ↓"),
+            Self::Sorted {
+                mode: SortMode::Stars,
+                reversed: true,
+            } => Some("Stars ↑"),
+            Self::Sorted {
+                mode: SortMode::Updated,
+                reversed: false,
+            } => Some("Updated ↓"),
+            Self::Sorted {
+                mode: SortMode::Updated,
+                reversed: true,
+            } => Some("Updated ↑"),
+            Self::Sorted {
+                mode: SortMode::Name,
+                reversed: false,
+            } => Some("Name A→Z"),
+            Self::Sorted {
+                mode: SortMode::Name,
+                reversed: true,
+            } => Some("Name Z→A"),
+            Self::Sorted {
+                mode: SortMode::Language,
+                reversed: false,
+            } => Some("Lang A→Z"),
+            Self::Sorted {
+                mode: SortMode::Language,
+                reversed: true,
+            } => Some("Lang Z→A"),
+            Self::Sorted {
+                mode: SortMode::StarredAt,
+                reversed: false,
+            } => Some("Starred ↓"),
+            Self::Sorted {
+                mode: SortMode::StarredAt,
+                reversed: true,
+            } => Some("Starred ↑"),
+            Self::Custom { reversed: false } => Some("Custom"),
+            Self::Custom { reversed: true } => Some("Custom ↑"),
+        }
+    }
+
     /// Returns the order state produced by toggling Reverse.
     #[must_use]
     pub const fn toggle_reverse(self) -> Self {
@@ -350,6 +401,36 @@ mod tests {
         assert_eq!(
             custom.toggle_reverse().status_message(),
             "Order: Custom (reversed)"
+        );
+
+        assert_eq!(ListOrderState::GitHubOrder.compact_badge(), None);
+        assert_eq!(
+            ListOrderState::GitHubOrderReversed.compact_badge(),
+            Some("GitHub ↑")
+        );
+        assert_eq!(
+            ListOrderState::Sorted {
+                mode: SortMode::Stars,
+                reversed: false
+            }
+            .compact_badge(),
+            Some("Stars ↓")
+        );
+        assert_eq!(
+            ListOrderState::Sorted {
+                mode: SortMode::Stars,
+                reversed: true
+            }
+            .compact_badge(),
+            Some("Stars ↑")
+        );
+        assert_eq!(
+            ListOrderState::Custom { reversed: false }.compact_badge(),
+            Some("Custom")
+        );
+        assert_eq!(
+            ListOrderState::Custom { reversed: true }.compact_badge(),
+            Some("Custom ↑")
         );
     }
 
