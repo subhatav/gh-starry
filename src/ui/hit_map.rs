@@ -40,7 +40,12 @@ impl LayoutHitMap {
     /// Computes all interactive screen rectangles for `area` and `state`.
     #[must_use]
     pub fn compute(area: Rect, state: &AppState) -> Self {
-        if area.width < MIN_TERMINAL_WIDTH || area.height < MIN_TERMINAL_HEIGHT {
+        let initial_sync_loading =
+            state.sync_status == crate::app::SyncStatus::Loading && !state.has_synced_once;
+        if area.width < MIN_TERMINAL_WIDTH
+            || area.height < MIN_TERMINAL_HEIGHT
+            || initial_sync_loading
+        {
             return Self {
                 too_small: true,
                 views_area: Rect::default(),
