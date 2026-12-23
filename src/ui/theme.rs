@@ -465,7 +465,7 @@ impl ThemePalette {
     #[must_use]
     pub fn key_hint_primary_style(&self) -> Style {
         Style::default()
-            .fg(self.accent)
+            .fg(self.success)
             .add_modifier(Modifier::BOLD)
     }
 

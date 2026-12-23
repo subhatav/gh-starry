@@ -20,15 +20,15 @@ const HELP_SECTIONS: &[HelpSection] = &[
         entries: &[
             HelpEntry {
                 keys: "j/k, Up/Down",
-                description: "Move selection (case-insensitive)",
+                description: "Move selection up / down",
             },
             HelpEntry {
-                keys: "PgUp / PgDn, Ctrl+u / Ctrl+d",
-                description: "Jump up / down one visible page",
+                keys: "PgUp/Dn, ^u/^d",
+                description: "Jump one visible page",
             },
             HelpEntry {
                 keys: "Tab, h/l",
-                description: "Switch focus between Lists & Repos",
+                description: "Switch focus (Lists / Repos)",
             },
             HelpEntry {
                 keys: "[ / ]",
@@ -40,45 +40,50 @@ const HELP_SECTIONS: &[HelpSection] = &[
             },
             HelpEntry {
                 keys: "|",
-                description: "Reset layout (sidebar & details pane)",
+                description: "Reset layout to defaults",
             },
             HelpEntry {
                 keys: "Enter / i",
-                description: "Open List Details (Lists) or Repo Details (Repos)",
+                description: "Open Details modal",
             },
             HelpEntry {
-                keys: "/",
-                description: "Fuzzy filter (name, desc, topics, lang)",
-            },
-            HelpEntry {
-                keys: "Esc",
-                description: "Clear filter or multi-select",
+                keys: "/  |  Esc",
+                description: "Fuzzy filter  |  Clear filter / selection",
             },
         ],
     },
     HelpSection {
-        title: "Organizing Star Lists",
+        title: "Mouse",
+        entries: &[
+            HelpEntry {
+                keys: "Click / Wheel",
+                description: "Focus & select rows, scroll panes/modals",
+            },
+            HelpEntry {
+                keys: "Shift/Opt + Drag",
+                description: "Native terminal text selection",
+            },
+        ],
+    },
+    HelpSection {
+        title: "Star Lists",
         entries: &[
             HelpEntry {
                 keys: "n / c / d",
-                description: "Create / Edit / Delete Star List (Lists pane)",
+                description: "Create / Edit / Delete list (Lists pane)",
             },
             HelpEntry {
-                keys: "Space",
-                description: "Toggle multi-select on repos (Repos pane)",
-            },
-            HelpEntry {
-                keys: "m",
-                description: "Manage Lists modal (single or batch)",
+                keys: "Space / m",
+                description: "Multi-select repos / Manage Lists modal",
             },
         ],
     },
     HelpSection {
-        title: "Sorting & Pushing Order",
+        title: "Sorting & Order",
         entries: &[
             HelpEntry {
                 keys: "s / v",
-                description: "Sort Picker / Reverse list order (staged)",
+                description: "Sort Picker / Reverse order (staged)",
             },
             HelpEntry {
                 keys: theme::reorder_help_keys(),
@@ -86,24 +91,24 @@ const HELP_SECTIONS: &[HelpSection] = &[
             },
             HelpEntry {
                 keys: "z / p",
-                description: "Reset order / Push order to GitHub.com",
+                description: "Reset order / Push order to GitHub",
             },
         ],
     },
     HelpSection {
-        title: "Account & Utilities",
+        title: "Utilities",
         entries: &[
             HelpEntry {
-                keys: "a",
-                description: "Switch GitHub Account / Token (in-memory)",
+                keys: "a / t",
+                description: "Switch Account / Theme Picker",
             },
             HelpEntry {
-                keys: "t",
-                description: "Open Theme Picker (GitHub / GruvBox)",
+                keys: "e / o / r",
+                description: "Export / Open in browser / Sync",
             },
             HelpEntry {
-                keys: "e / o / r / ? / q",
-                description: "Export / Open browser / Sync / Help / Quit",
+                keys: "? / q",
+                description: "Help / Quit (Ctrl+C force-quits)",
             },
         ],
     },
@@ -120,14 +125,22 @@ pub(super) fn build_help_lines(palette: &ThemePalette) -> Vec<Line<'static>> {
         .max()
         .unwrap_or(0);
 
+    let max_row_width = HELP_SECTIONS
+        .iter()
+        .flat_map(|section| section.entries.iter())
+        .map(|entry| INDENT.len() + max_key_width + GUTTER + Span::raw(entry.description).width())
+        .max()
+        .unwrap_or(48);
+
     let mut lines = Vec::new();
     for (idx, section) in HELP_SECTIONS.iter().enumerate() {
         if idx > 0 {
             lines.push(Line::from(""));
         }
-        let rule_len = 36usize.saturating_sub(section.title.chars().count() + 3);
+        let header_prefix = format!("▸ {} ", section.title);
+        let rule_len = max_row_width.saturating_sub(header_prefix.chars().count());
         lines.push(Line::from(vec![
-            Span::styled(format!("▸ {} ", section.title), palette.section_label()),
+            Span::styled(header_prefix, palette.section_label()),
             Span::styled("─".repeat(rule_len), palette.muted()),
         ]));
         for entry in section.entries {
