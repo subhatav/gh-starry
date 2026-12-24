@@ -10,18 +10,26 @@ A fast, lean Rust TUI for organizing, sorting, and reordering GitHub Star Lists 
 
 ## Features
 
-- **Responsive TUI Layout**: Resizable sidebar split with a top status header (name, mode pills, rate limit) and a width-aware bottom keybinding ribbon.
-- **Instant Launch & Live Sync**: Opens immediately with animated sync progress, unified semantic status messages, and dynamic viewport pagination.
-- **Unified Star List Forms**: Create and edit Star Lists (name, description, and public/private visibility) in one consistent modal form.
-- **Batch List Assignment**: Multi-select repositories with `Space` and update Star List memberships in bulk using tri-state checkboxes.
-- **Explicit Sorting & Reversing**: Always-visible active order indicator with sorting by Stars, Updated, Name, Language, or Starred Date.
-- **Manual Reorder & Minimal-Diff Push**: Stage repository moves locally, reset anytime with `z`, and push only the minimal diff with a live progress bar.
-- **List & Repo Detail Modals**: Inspect full descriptions, privacy/metadata badges, and URLs in scrollable, interactively resizable modals.
-- **Live Fuzzy Filter**: Narrow down repositories instantaneously across names, descriptions, topics, and languages.
-- **In-TUI Export**: Export the active view or all Star Lists to a Markdown awesome-list or formatted JSON without leaving the terminal.
-- **In-Memory Multi-Account Switcher**: Onboard interactively or hot-swap GitHub tokens on the fly — credentials are never written to disk.
+- **Responsive TUI Layout**: Resizable sidebar and bottom Details pane with a width-aware footer ribbon.
+- **Alive Status Bar**: Shimmering brand star, real-time sync/push pills, and a calm breathing Ready state.
+- **Dark & Light Themes**: Built-in GitHub and GruvBox Dark/Light palettes with live preview and persistence.
+- **Keyboard-First + Mouse**: Full keyboard control paired with intuitive click-to-focus and wheel scroll.
+- **Unified Star List Forms**: Create and edit Star Lists (name, description, privacy) in one clean modal.
+- **Batch List Assignment**: Multi-select repos with `Space` and bulk-edit lists via tri-state checkboxes.
+- **Explicit Sort & Reverse**: Sort by Stars, Updated, Name, Language, or Starred Date with an order badge.
+- **Minimal-Diff Push**: Stage manual reorders locally, reset anytime with `z`, and push only the minimal diff.
+- **Details & Fuzzy Filter**: Inspect full repo/list metadata (including topics) and filter live across all fields.
+- **Export & Multi-Account**: Export to Markdown or JSON and hot-swap GitHub tokens strictly in memory.
 
 ## Installation
+
+### Prerequisites
+
+- **GitHub Auth**: Personal Access Token (`user` scope) or authenticated [`gh` CLI](https://cli.github.com/).
+- **Terminal**: Modern TrueColor + UTF-8 terminal (iTerm2, Ghostty, WezTerm, Terminal).
+- **Source Builds** *(optional)*:
+  - [`rustup`](https://rustup.rs/) with Rust **1.88+** stable (`rustup toolchain install stable`).
+  - `cargo` and a C linker (Xcode CLT on macOS, MSVC Build Tools on Windows).
 
 ### Option 1: Pre-built Binaries (Recommended)
 
@@ -58,56 +66,34 @@ cargo install --path .
 
 `gh-starry` resolves credentials in order:
 
-1. `GITHUB_TOKEN` environment variable
-2. `GH_TOKEN` environment variable
-3. GitHub CLI (`gh auth token`)
-4. **In-App Onboarding**: Prompts for a masked GitHub PAT (`user` scope) on startup if no token is found.
+1. `GITHUB_TOKEN` or `GH_TOKEN` environment variable
+2. The active session in GitHub CLI (`gh auth token`)
+3. In-app masked PAT prompt (`user` scope) if none found
 
-Press **`a`** at any time inside the TUI to switch GitHub accounts. Tokens are held **strictly in memory** and are never written to disk or logs.
+Press **`a`** anytime to hot-swap accounts — tokens stay **strictly in memory**, never written to disk.
 
 ## Keybindings
 
 All single-letter shortcuts are **case-insensitive** in normal mode and non-text modals.
 
-### Navigation & Layout
-
-| Key | Action |
-|---|---|
-| `j` / `k` or `↓` / `↑` | Navigate views, lists, or repositories |
-| `PgUp` / `PgDn` or `Ctrl+u` / `Ctrl+d` | Jump up / down one visible page (panes & scrollable modals) |
-| `Tab` or `h` / `l` or `←` / `→` | Switch focus between Sidebar and Repositories |
-| `[` / `]` | Shrink / widen sidebar split |
-| `Enter` / `i` | Open List or Repo Details (`[`/`]` width, `-`/`+` height, `0` reset, `j`/`k` scroll) |
-| `/` | Live fuzzy filter (name, description, topics, language) |
-| `Esc` | Clear active filter or multi-selection |
-
-### Organizing Star Lists
-
-| Key | Action |
-|---|---|
-| `n` / `c` / `d` | Create / Edit (name, description, privacy) / Delete Star List (Lists pane) |
-| `Space` | Toggle multi-select on repositories (Repos pane) |
-| `m` | Manage Star Lists for selected repository(ies) |
-
-### Sorting & Reordering
-
-| Key | Action |
-|---|---|
-| `s` / `v` | Open sort picker / Reverse current list order (staged) |
-| `Opt+↑` / `Opt+↓` · `Alt+↑` / `Alt+↓` | Move repository up / down in staged list order |
-| `z` | Reset staged order changes for the active list |
-| `p` | Push staged order to GitHub.com (with confirmation & progress bar) |
-
-### Account & Utilities
-
-| Key | Action |
-|---|---|
-| `a` | Switch GitHub account / token (in-memory) |
-| `e` | Export current view or all lists to Markdown or JSON |
-| `o` | Open selected repository in your default browser |
-| `r` | Refresh all stars and lists from GitHub |
-| `?` | Toggle scrollable Help overlay |
-| `q` | Quit (warns if there are unpushed order changes) |
+| Section | Keys | Action |
+|---|---|---|
+| **Navigation** | `j`/`k`, `↑`/`↓` | Move selection up / down |
+| | `PgUp`/`Dn`, `^u`/`^d` | Jump one visible page |
+| | `Tab`, `h`/`l` | Switch focus (Lists / Repos) |
+| | `[` / `]` · `{` / `}` · `\|` | Resize sidebar · resize Details · reset layout |
+| | `Enter` / `i` | Open Details modal |
+| | `/` · `Esc` | Fuzzy filter · clear filter or selection |
+| **Mouse** | `Click` / `Wheel` | Focus & select rows, scroll panes/modals |
+| | `Shift`/`Opt` + Drag | Native terminal text selection |
+| **Star Lists** | `n` / `c` / `d` | Create / Edit / Delete list (Lists pane) |
+| | `Space` / `m` | Multi-select repos / Manage Lists modal |
+| **Sort & Order** | `s` / `v` | Sort Picker / Reverse order (staged) |
+| | `Opt`/`Alt` + `↑`/`↓` | Move repo up / down (staged) |
+| | `z` / `p` | Reset order / Push order to GitHub |
+| **Utilities** | `a` / `t` | Switch Account / Theme Picker |
+| | `e` / `o` / `r` | Export / Open in browser / Sync |
+| | `?` / `q` | Help / Quit (`Ctrl+C` force-quits) |
 
 ## How It Works
 
