@@ -5,12 +5,12 @@ use ratatui::widgets::{HighlightSpacing, List, ListItem, ListState, Paragraph};
 
 use crate::app::{AppState, PaneFocus, SidebarEntry};
 use crate::domain::{compute_pagination, format_page_indicator};
-use crate::ui::theme;
+use crate::ui::theme::ThemePalette;
 
 /// Renders the split left sidebar:
 /// - Top compact box: built-in `Views` (`All Stars`, `Uncategorized`)
 /// - Bottom scrollable box: user GitHub `Lists`
-pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
+pub fn render(frame: &mut Frame, area: Rect, state: &AppState, palette: &ThemePalette) {
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([Constraint::Length(4), Constraint::Min(3)])
@@ -36,13 +36,13 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
     }
 
     let views_highlight = if sidebar_focused && in_views {
-        theme::highlight_focused()
+        palette.highlight_focused()
     } else {
-        theme::highlight_unfocused()
+        palette.highlight_unfocused()
     };
 
     let views_widget = List::new(views_items)
-        .block(theme::rounded_block(" Views ", sidebar_focused && in_views))
+        .block(palette.rounded_block(" Views ", sidebar_focused && in_views))
         .highlight_style(views_highlight)
         .highlight_symbol("▸ ")
         .highlight_spacing(HighlightSpacing::Always);
@@ -60,7 +60,7 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
         .saturating_sub(lists_title.chars().count())
         .saturating_sub(4);
 
-    let mut lists_block = theme::rounded_block(&lists_title, sidebar_focused && !in_views);
+    let mut lists_block = palette.rounded_block(&lists_title, sidebar_focused && !in_views);
     if let Some(indicator) = format_page_indicator(&page_info, available_right) {
         lists_block = lists_block.title_top(Line::from(format!(" {indicator} ")).right_aligned());
     }
@@ -71,7 +71,7 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
             return;
         }
         let empty = Paragraph::new("No lists yet. Press 'n' to create one.")
-            .style(theme::muted())
+            .style(palette.muted())
             .wrap(ratatui::widgets::Wrap { trim: true })
             .block(lists_block.padding(ratatui::widgets::Padding::horizontal(1)));
         frame.render_widget(empty, chunks[1]);
@@ -104,9 +104,9 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
     }
 
     let lists_highlight = if sidebar_focused && !in_views {
-        theme::highlight_focused()
+        palette.highlight_focused()
     } else {
-        theme::highlight_unfocused()
+        palette.highlight_unfocused()
     };
 
     let lists_widget = List::new(list_items)
@@ -141,7 +141,7 @@ mod tests {
         let backend = TestBackend::new(36, 12);
         let mut terminal = Terminal::new(backend).expect("test backend");
         terminal
-            .draw(|f| render(f, f.area(), &state))
+            .draw(|f| render(f, f.area(), &state, &crate::ui::theme::palette(state.theme)))
             .expect("draw");
         let text = buffer_text(&terminal);
         assert!(text.contains("Views"));
@@ -166,7 +166,7 @@ mod tests {
         let backend = TestBackend::new(36, 12);
         let mut terminal = Terminal::new(backend).expect("test backend");
         terminal
-            .draw(|f| render(f, f.area(), &state))
+            .draw(|f| render(f, f.area(), &state, &crate::ui::theme::palette(state.theme)))
             .expect("draw");
         let text = buffer_text(&terminal);
         assert!(text.contains("Views"));
@@ -192,7 +192,7 @@ mod tests {
         let backend = TestBackend::new(40, 10);
         let mut terminal = Terminal::new(backend).expect("test backend");
         terminal
-            .draw(|f| render(f, f.area(), &state))
+            .draw(|f| render(f, f.area(), &state, &crate::ui::theme::palette(state.theme)))
             .expect("draw");
         let text = buffer_text(&terminal);
         assert!(text.contains("Page 1/3 · 1-4 of 12"));
@@ -201,7 +201,7 @@ mod tests {
         let backend_tall = TestBackend::new(40, 14);
         let mut terminal_tall = Terminal::new(backend_tall).expect("test backend");
         terminal_tall
-            .draw(|f| render(f, f.area(), &state))
+            .draw(|f| render(f, f.area(), &state, &crate::ui::theme::palette(state.theme)))
             .expect("draw tall");
         let text_tall = buffer_text(&terminal_tall);
         assert!(text_tall.contains("Page 1/2 · 1-8 of 12"));
@@ -221,7 +221,9 @@ mod tests {
         let row_col = |s: &AppState, needle: &str| -> usize {
             let backend = TestBackend::new(32, 10);
             let mut terminal = Terminal::new(backend).expect("test backend");
-            terminal.draw(|f| render(f, f.area(), s)).expect("draw");
+            terminal
+                .draw(|f| render(f, f.area(), s, &crate::ui::theme::palette(s.theme)))
+                .expect("draw");
             let buf = terminal.backend().buffer();
             for y in 0..buf.area.height {
                 let row: String = (0..buf.area.width).map(|x| buf[(x, y)].symbol()).collect();

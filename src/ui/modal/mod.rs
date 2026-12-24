@@ -1,10 +1,12 @@
 mod details;
 mod forms;
 mod help;
+mod theme_picker;
 
 use details::{render_list_detail, render_repo_detail};
 use forms::{render_account_auth, render_export, render_list_form_modal, render_manage_lists};
 use help::render_help_modal;
+use theme_picker::render_theme_picker;
 
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
@@ -15,7 +17,7 @@ use ratatui::widgets::{
 
 use crate::app::{AppState, ModalState};
 use crate::domain::SortMode;
-use crate::ui::theme;
+use crate::ui::theme::ThemePalette;
 
 /// Pure computed modal geometry derived from content dimensions and terminal bounds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -151,7 +153,7 @@ pub(super) fn compute_paragraph_modal_dims(
 }
 
 /// Renders the active modal overlay centered over the TUI, if any.
-pub fn render(frame: &mut Frame, state: &AppState) {
+pub fn render(frame: &mut Frame, state: &AppState, palette: &ThemePalette) {
     match &state.modal {
         ModalState::None => {}
         ModalState::ListForm {
@@ -170,34 +172,51 @@ pub fn render(frame: &mut Frame, state: &AppState) {
                 *is_private,
                 *focused_field,
                 validation_error.as_deref(),
+                palette,
             );
         }
-        ModalState::ListDetail { scroll } => render_list_detail(frame, state, *scroll),
+        ModalState::ListDetail { scroll } => render_list_detail(frame, state, *scroll, palette),
         ModalState::ConfirmDeleteList {
             list_name,
             repo_count,
             ..
-        } => render_confirm_delete(frame, list_name, *repo_count),
+        } => render_confirm_delete(frame, list_name, *repo_count, palette),
         ModalState::ManageLists {
             target_repo_ids,
             entries,
             selected,
-        } => render_manage_lists(frame, target_repo_ids.len(), entries, *selected),
-        ModalState::SortPicker { selected } => render_sort_picker(frame, *selected),
+        } => render_manage_lists(frame, target_repo_ids.len(), entries, *selected, palette),
+        ModalState::SortPicker { selected } => render_sort_picker(frame, *selected, palette),
         ModalState::ConfirmPush {
             list_name,
             moves,
             total_api_calls,
             ..
-        } => render_confirm_push(frame, state, list_name, moves.len(), *total_api_calls),
-        ModalState::PushInProgress(progress) => render_push_in_progress(frame, progress),
-        ModalState::ConfirmQuit { dirty_count } => render_confirm_quit(frame, *dirty_count),
+        } => render_confirm_push(
+            frame,
+            state,
+            list_name,
+            moves.len(),
+            *total_api_calls,
+            palette,
+        ),
+        ModalState::PushInProgress(progress) => render_push_in_progress(frame, progress, palette),
+        ModalState::ConfirmQuit { dirty_count } => {
+            render_confirm_quit(frame, *dirty_count, palette);
+        }
         ModalState::Export {
             scope,
             format,
             path,
             validation_error,
-        } => render_export(frame, *scope, *format, path, validation_error.as_deref()),
+        } => render_export(
+            frame,
+            *scope,
+            *format,
+            path,
+            validation_error.as_deref(),
+            palette,
+        ),
         ModalState::AccountAuth {
             input,
             is_onboarding,
@@ -212,14 +231,20 @@ pub fn render(frame: &mut Frame, state: &AppState) {
             *validating,
             *dirty_warning,
             error.as_deref(),
+            palette,
         ),
-        ModalState::RepoDetail { scroll } => render_repo_detail(frame, state, *scroll),
-        ModalState::Help { scroll } => render_help_modal(frame, *scroll),
+        ModalState::RepoDetail { scroll } => render_repo_detail(frame, state, *scroll, palette),
+        ModalState::Help { scroll } => render_help_modal(frame, *scroll, palette),
+        ModalState::ThemePicker {
+            cursor_family,
+            cursor_variant,
+            ..
+        } => render_theme_picker(frame, *cursor_family, *cursor_variant, palette),
     }
 }
 
 /// Renders the centered first-load sync overlay using the shared generic modal frame.
-pub fn render_sync_overlay(frame: &mut Frame, state: &AppState) {
+pub fn render_sync_overlay(frame: &mut Frame, state: &AppState, palette: &ThemePalette) {
     let spinner = state.spinner_glyph();
     let summary = state.sync_progress.as_ref().map_or_else(
         || "Connecting to GitHub...".to_owned(),
@@ -229,14 +254,14 @@ pub fn render_sync_overlay(frame: &mut Frame, state: &AppState) {
         Line::from(""),
         Line::from(Span::styled(
             format!(" {spinner} {summary} "),
-            theme::loading_style(),
+            palette.loading_style(),
         ))
         .alignment(ratatui::layout::Alignment::Center),
         Line::from(""),
     ];
     let footer = Line::from(Span::styled(
         "Press q or Ctrl+C at any time to quit",
-        theme::muted(),
+        palette.muted(),
     ))
     .alignment(ratatui::layout::Alignment::Center);
     render_scrollable_modal(
@@ -245,7 +270,8 @@ pub fn render_sync_overlay(frame: &mut Frame, state: &AppState) {
         lines,
         0,
         Some(footer),
-        theme::border_focused(),
+        palette.border_focused(),
+        palette,
     );
 }
 
@@ -258,6 +284,7 @@ pub(super) fn render_scrollable_modal(
     scroll: u16,
     footer: Option<Line<'_>>,
     border_style: ratatui::style::Style,
+    palette: &ThemePalette,
 ) {
     let mut probe_lines = lines.clone();
     if let Some(ref footer_line) = footer {
@@ -275,7 +302,9 @@ pub(super) fn render_scrollable_modal(
         .title(title)
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .border_style(border_style);
+        .border_style(border_style)
+        .padding(ratatui::widgets::Padding::horizontal(1))
+        .style(palette.surface_elevated_style());
 
     if max_scroll > 0 {
         let up = if clamped_scroll > 0 { "↑" } else { " " };
@@ -290,7 +319,7 @@ pub(super) fn render_scrollable_modal(
             max_scroll.saturating_add(1),
         );
         block =
-            block.title_top(Line::from(Span::styled(scroll_cue, theme::muted())).right_aligned());
+            block.title_top(Line::from(Span::styled(scroll_cue, palette.muted())).right_aligned());
     }
 
     frame.render_widget(Clear, dims.rect);
@@ -320,38 +349,50 @@ pub(super) fn render_paragraph_modal(
     title: &str,
     lines: Vec<Line<'_>>,
     border_style: ratatui::style::Style,
+    palette: &ThemePalette,
 ) {
-    render_scrollable_modal(frame, title, lines, 0, None, border_style);
+    render_scrollable_modal(frame, title, lines, 0, None, border_style, palette);
 }
 
-fn render_confirm_delete(frame: &mut Frame, list_name: &str, repo_count: usize) {
+fn render_confirm_delete(
+    frame: &mut Frame,
+    list_name: &str,
+    repo_count: usize,
+    palette: &ThemePalette,
+) {
     let lines = vec![
         Line::from(format!(
             "Delete Star List \"{list_name}\" ({repo_count} repo(s))?"
         )),
         Line::from(Span::styled(
             "Repositories will NOT be unstarred.",
-            theme::muted(),
+            palette.muted(),
         )),
         Line::from(""),
         Line::from(vec![
-            Span::styled("[Enter/y] ", theme::error_style()),
+            Span::styled("[Enter/y] ", palette.error_style()),
             Span::raw("Confirm Delete   "),
-            Span::styled("[Esc/n] ", theme::key_hint()),
+            Span::styled("[Esc/n] ", palette.key_hint()),
             Span::raw("Cancel"),
         ]),
     ];
-    render_paragraph_modal(frame, " Confirm Delete ", lines, theme::error_style());
+    render_paragraph_modal(
+        frame,
+        " Confirm Delete ",
+        lines,
+        palette.error_style(),
+        palette,
+    );
 }
 
-fn render_sort_picker(frame: &mut Frame, selected: usize) {
+fn render_sort_picker(frame: &mut Frame, selected: usize, palette: &ThemePalette) {
     let title = " Sort Star List ";
     let hints_line = Line::from(vec![
-        Span::styled("[j/k] ", theme::key_hint()),
+        Span::styled("[j/k] ", palette.key_hint()),
         Span::raw("Nav  "),
-        Span::styled("[Enter] ", theme::key_hint()),
+        Span::styled("[Enter] ", palette.key_hint()),
         Span::raw("Apply  "),
-        Span::styled("[Esc] ", theme::key_hint()),
+        Span::styled("[Esc] ", palette.key_hint()),
         Span::raw("Cancel"),
     ]);
     let longest_item = SortMode::ALL
@@ -369,19 +410,19 @@ fn render_sort_picker(frame: &mut Frame, selected: usize) {
     let dims = compute_modal_rect(title, content_w, content_h, frame.area());
 
     frame.render_widget(Clear, dims.rect);
-    frame.render_widget(
-        Block::default()
-            .title(title)
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .border_style(theme::modal_border()),
-        dims.rect,
-    );
+    let block = Block::default()
+        .title(title)
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(palette.modal_border())
+        .padding(ratatui::widgets::Padding::horizontal(1))
+        .style(palette.surface_elevated_style());
+    let inner = block.inner(dims.rect);
+    frame.render_widget(block, dims.rect);
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([Constraint::Min(1), Constraint::Length(1)])
-        .margin(1)
-        .split(dims.rect);
+        .split(inner);
 
     let items: Vec<ListItem> = SortMode::ALL
         .iter()
@@ -390,7 +431,7 @@ fn render_sort_picker(frame: &mut Frame, selected: usize) {
     let mut list_state = ListState::default();
     list_state.select(Some(selected));
     let list = List::new(items)
-        .highlight_style(theme::highlight_focused())
+        .highlight_style(palette.highlight_focused())
         .highlight_symbol("▸ ");
     frame.render_stateful_widget(list, chunks[0], &mut list_state);
     frame.render_widget(Paragraph::new(hints_line), chunks[1]);
@@ -402,6 +443,7 @@ fn render_confirm_push(
     list_name: &str,
     moves_len: usize,
     total_api_calls: usize,
+    palette: &ThemePalette,
 ) {
     let rate_line = match &state.rate_limit {
         Some(rl) if total_api_calls >= rl.remaining as usize => Line::from(Span::styled(
@@ -409,15 +451,15 @@ fn render_confirm_push(
                 "WARNING: {total_api_calls} calls >= remaining rate limit ({})",
                 rl.remaining
             ),
-            theme::error_style(),
+            palette.error_style(),
         )),
         Some(rl) => Line::from(Span::styled(
             format!("Rate limit remaining: {}/{}", rl.remaining, rl.limit),
-            theme::muted(),
+            palette.muted(),
         )),
         None => Line::from(Span::styled(
             "Rate limit remaining: unknown",
-            theme::muted(),
+            palette.muted(),
         )),
     };
     let lines = vec![
@@ -428,16 +470,26 @@ fn render_confirm_push(
         rate_line,
         Line::from(""),
         Line::from(vec![
-            Span::styled("[Enter/y] ", theme::success_style()),
+            Span::styled("[Enter/y] ", palette.success_style()),
             Span::raw("Confirm Push   "),
-            Span::styled("[Esc/n] ", theme::key_hint()),
+            Span::styled("[Esc/n] ", palette.key_hint()),
             Span::raw("Cancel"),
         ]),
     ];
-    render_paragraph_modal(frame, " Confirm Push Order ", lines, theme::modal_border());
+    render_paragraph_modal(
+        frame,
+        " Confirm Push Order ",
+        lines,
+        palette.modal_border(),
+        palette,
+    );
 }
 
-fn render_push_in_progress(frame: &mut Frame, progress: &crate::app::PushProgress) {
+fn render_push_in_progress(
+    frame: &mut Frame,
+    progress: &crate::app::PushProgress,
+    palette: &ThemePalette,
+) {
     let title = format!(" Pushing [{}] ", progress.list_name);
     let info_text = format!(
         "Moving ({}/{}): {}",
@@ -455,7 +507,8 @@ fn render_push_in_progress(frame: &mut Frame, progress: &crate::app::PushProgres
             .title(title)
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
-            .border_style(theme::loading_style()),
+            .border_style(palette.loading_style())
+            .style(palette.surface_elevated_style()),
         dims.rect,
     );
     let chunks = Layout::default()
@@ -474,26 +527,26 @@ fn render_push_in_progress(frame: &mut Frame, progress: &crate::app::PushProgres
         (progress.completed as f64 / progress.total as f64).clamp(0.0, 1.0)
     };
     let gauge = Gauge::default()
-        .gauge_style(theme::loading_style())
+        .gauge_style(palette.loading_style())
         .ratio(ratio)
         .label(format!("{}/{}", progress.completed, progress.total));
     frame.render_widget(gauge, chunks[1]);
 }
 
-fn render_confirm_quit(frame: &mut Frame, dirty_count: usize) {
+fn render_confirm_quit(frame: &mut Frame, dirty_count: usize, palette: &ThemePalette) {
     let lines = vec![
         Line::from(format!(
             "You have {dirty_count} Star List(s) with unpushed local order."
         )),
         Line::from(Span::styled(
             "Quitting now will discard all unpushed reorders.",
-            theme::muted(),
+            palette.muted(),
         )),
         Line::from(""),
         Line::from(vec![
-            Span::styled("[Enter/y] ", theme::error_style()),
+            Span::styled("[Enter/y] ", palette.error_style()),
             Span::raw("Discard & Quit   "),
-            Span::styled("[Esc/n] ", theme::key_hint()),
+            Span::styled("[Esc/n] ", palette.key_hint()),
             Span::raw("Stay"),
         ]),
     ];
@@ -501,7 +554,8 @@ fn render_confirm_quit(frame: &mut Frame, dirty_count: usize) {
         frame,
         " Unsaved Order Changes ",
         lines,
-        theme::error_style(),
+        palette.error_style(),
+        palette,
     );
 }
 
@@ -573,7 +627,9 @@ mod tests {
 
         let backend = TestBackend::new(90, 26);
         let mut terminal = Terminal::new(backend).expect("test backend");
-        terminal.draw(|f| render(f, &state)).expect("draw");
+        terminal
+            .draw(|f| render(f, &state, &crate::ui::theme::palette(state.theme)))
+            .expect("draw");
         let text = buffer_text(&terminal);
 
         assert!(text.contains("Repository Details"));
@@ -606,7 +662,9 @@ mod tests {
 
         let backend = TestBackend::new(90, 26);
         let mut terminal = Terminal::new(backend).expect("test backend");
-        terminal.draw(|f| render(f, &state)).expect("draw");
+        terminal
+            .draw(|f| render(f, &state, &crate::ui::theme::palette(state.theme)))
+            .expect("draw");
         let text = buffer_text(&terminal);
 
         assert!(text.contains("owner/no-topics"));
@@ -641,7 +699,9 @@ mod tests {
         state.modal = ModalState::ListDetail { scroll: 0 };
         let backend = TestBackend::new(80, 24);
         let mut terminal = Terminal::new(backend).expect("test backend");
-        terminal.draw(|f| render(f, &state)).expect("draw");
+        terminal
+            .draw(|f| render(f, &state, &crate::ui::theme::palette(state.theme)))
+            .expect("draw");
         let text = buffer_text(&terminal);
         assert!(text.contains("List Details"));
         assert!(text.contains("All Starred"));
@@ -650,7 +710,9 @@ mod tests {
 
         // User Star List (sidebar index 2)
         state.selected_sidebar = 2;
-        terminal.draw(|f| render(f, &state)).expect("draw");
+        terminal
+            .draw(|f| render(f, &state, &crate::ui::theme::palette(state.theme)))
+            .expect("draw");
         let text = buffer_text(&terminal);
         assert!(text.contains("Rust TUI"));
         assert!(text.contains("Terminal UI crates in Rust"));
@@ -670,7 +732,9 @@ mod tests {
         };
         let backend = TestBackend::new(80, 24);
         let mut terminal = Terminal::new(backend).expect("test backend");
-        terminal.draw(|f| render(f, &state)).expect("draw");
+        terminal
+            .draw(|f| render(f, &state, &crate::ui::theme::palette(state.theme)))
+            .expect("draw");
         let text = buffer_text(&terminal);
         assert!(text.contains("Create Star List"));
         assert!(text.contains("Tools"));
@@ -689,7 +753,9 @@ mod tests {
         };
         let backend = TestBackend::new(60, 16);
         let mut terminal = Terminal::new(backend).expect("test backend");
-        terminal.draw(|f| render(f, &state)).expect("draw");
+        terminal
+            .draw(|f| render(f, &state, &crate::ui::theme::palette(state.theme)))
+            .expect("draw");
         assert!(buffer_text(&terminal).contains("No Star Lists yet"));
 
         // 30 lists on 60x16 terminal
@@ -705,7 +771,9 @@ mod tests {
             entries,
             selected: 25,
         };
-        terminal.draw(|f| render(f, &state)).expect("draw");
+        terminal
+            .draw(|f| render(f, &state, &crate::ui::theme::palette(state.theme)))
+            .expect("draw");
         let text = buffer_text(&terminal);
         assert!(text.contains("Star List Number 25"));
         assert!(text.contains("Save"));
@@ -713,7 +781,8 @@ mod tests {
 
     #[test]
     fn help_modal_alignment_title_and_sidebar_wording() {
-        let lines = help::build_help_lines();
+        let lines =
+            help::build_help_lines(&crate::ui::theme::palette(crate::domain::ThemeId::default()));
         let mut description_cols = Vec::new();
         let mut full_text = String::new();
 
@@ -752,7 +821,9 @@ mod tests {
         for (w, h) in [(60, 20), (80, 24), (140, 40)] {
             let backend = TestBackend::new(w, h);
             let mut terminal = Terminal::new(backend).expect("test backend");
-            terminal.draw(|f| render(f, &state)).expect("draw");
+            terminal
+                .draw(|f| render(f, &state, &crate::ui::theme::palette(state.theme)))
+                .expect("draw");
             let text = buffer_text(&terminal);
             assert!(text.contains(" Help "));
             assert!(!text.contains("gh-starry"));
@@ -777,7 +848,9 @@ mod tests {
         for (w, h) in [(60, 16), (100, 30), (160, 50)] {
             let backend = TestBackend::new(w, h);
             let mut terminal = Terminal::new(backend).expect("test backend");
-            terminal.draw(|f| render(f, &state)).expect("draw");
+            terminal
+                .draw(|f| render(f, &state, &crate::ui::theme::palette(state.theme)))
+                .expect("draw");
             let text = buffer_text(&terminal);
             assert!(text.contains("WARNING"));
             assert!(text.contains("Confirm Push"));
@@ -786,7 +859,9 @@ mod tests {
         state.modal = ModalState::Help { scroll: 6 };
         let backend = TestBackend::new(60, 16);
         let mut terminal = Terminal::new(backend).expect("test backend");
-        terminal.draw(|f| render(f, &state)).expect("draw");
+        terminal
+            .draw(|f| render(f, &state, &crate::ui::theme::palette(state.theme)))
+            .expect("draw");
         let help_text = buffer_text(&terminal);
         assert!(help_text.contains("Scroll"));
         assert!(!help_text.contains("gh-starry"));
@@ -798,7 +873,9 @@ mod tests {
             total: 3,
             current_repo: "ratatui/ratatui".to_owned(),
         });
-        terminal.draw(|f| render(f, &state)).expect("draw");
+        terminal
+            .draw(|f| render(f, &state, &crate::ui::theme::palette(state.theme)))
+            .expect("draw");
         assert!(buffer_text(&terminal).contains("ratatui/ratatui"));
     }
 
@@ -809,14 +886,18 @@ mod tests {
         state.modal = ModalState::ListDetail { scroll: 0 };
 
         let mut terminal = Terminal::new(TestBackend::new(80, 24)).expect("terminal");
-        terminal.draw(|f| render(f, &state)).expect("draw");
+        terminal
+            .draw(|f| render(f, &state, &crate::ui::theme::palette(state.theme)))
+            .expect("draw");
         let text = buffer_text(&terminal);
         assert!(text.contains("All Starred"));
 
         // Long description with non-zero scroll should never panic even on compact terminals
         state.modal = ModalState::ListDetail { scroll: 99 };
         let mut compact = Terminal::new(TestBackend::new(40, 12)).expect("compact");
-        compact.draw(|f| render(f, &state)).expect("draw compact");
+        compact
+            .draw(|f| render(f, &state, &crate::ui::theme::palette(state.theme)))
+            .expect("draw compact");
     }
 
     #[test]
@@ -843,7 +924,9 @@ mod tests {
             state.modal = modal;
             for (w, h) in [(10, 6), (20, 8), (40, 12), (120, 40)] {
                 let mut terminal = Terminal::new(TestBackend::new(w, h)).expect("test backend");
-                terminal.draw(|f| render(f, &state)).expect("draw");
+                terminal
+                    .draw(|f| render(f, &state, &crate::ui::theme::palette(state.theme)))
+                    .expect("draw");
             }
         }
     }

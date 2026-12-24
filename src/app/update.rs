@@ -275,6 +275,14 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
                 | ModalState::Help { scroll } => {
                     *scroll = scroll.saturating_add(1);
                 }
+                ModalState::ThemePicker {
+                    cursor_family,
+                    cursor_variant,
+                    ..
+                } => {
+                    *cursor_family = cursor_family.next();
+                    state.theme = crate::domain::ThemeId::new(*cursor_family, *cursor_variant);
+                }
                 _ => {}
             }
             Vec::new()
@@ -288,6 +296,14 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
                 | ModalState::ListDetail { scroll }
                 | ModalState::Help { scroll } => {
                     *scroll = scroll.saturating_sub(1);
+                }
+                ModalState::ThemePicker {
+                    cursor_family,
+                    cursor_variant,
+                    ..
+                } => {
+                    *cursor_family = cursor_family.prev();
+                    state.theme = crate::domain::ThemeId::new(*cursor_family, *cursor_variant);
                 }
                 _ => {}
             }
@@ -354,11 +370,22 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
                 } => {
                     *is_private = !*is_private;
                 }
+                ModalState::ThemePicker {
+                    cursor_family,
+                    cursor_variant,
+                    ..
+                } => {
+                    *cursor_variant = cursor_variant.toggle();
+                    state.theme = crate::domain::ThemeId::new(*cursor_family, *cursor_variant);
+                }
                 _ => {}
             }
             Vec::new()
         }
         Action::ModalCancel => {
+            if let ModalState::ThemePicker { previous, .. } = state.modal {
+                state.theme = previous;
+            }
             if matches!(
                 state.modal,
                 ModalState::AccountAuth {
@@ -675,6 +702,14 @@ fn handle_normal_action(state: &mut AppState, action: &Action) -> Vec<Effect> {
                 return Vec::new();
             }
             state.modal = ModalState::SortPicker { selected: 0 };
+            Vec::new()
+        }
+        Action::OpenThemePicker => {
+            state.modal = ModalState::ThemePicker {
+                previous: state.theme,
+                cursor_family: state.theme.family,
+                cursor_variant: state.theme.variant,
+            };
             Vec::new()
         }
         Action::ReverseOrder => {
@@ -1818,5 +1853,70 @@ mod tests {
         state.sync_status = SyncStatus::Idle;
         let _ = update(&mut state, Action::OpenCreateListModal);
         assert!(matches!(state.modal, ModalState::ListForm { .. }));
+    }
+
+    #[test]
+    fn theme_picker_live_preview_confirm_and_esc_revert_preserve_app_state() {
+        use crate::domain::{ThemeFamily, ThemeId, ThemeVariant};
+
+        let mut state = AppState::new();
+        state.selected_sidebar = 1;
+        state.filter_query = "rust".to_owned();
+        assert_eq!(state.theme, ThemeId::default());
+
+        // Open Theme Picker
+        let effects = update(&mut state, Action::OpenThemePicker);
+        assert_eq!(effects, Vec::new());
+        assert!(matches!(
+            state.modal,
+            ModalState::ThemePicker {
+                previous: ThemeId {
+                    family: ThemeFamily::GitHub,
+                    variant: ThemeVariant::Dark,
+                },
+                cursor_family: ThemeFamily::GitHub,
+                cursor_variant: ThemeVariant::Dark,
+            }
+        ));
+
+        // Move down -> Gruvbox Dark (live preview)
+        let _ = update(&mut state, Action::ModalMoveDown);
+        assert_eq!(
+            state.theme,
+            ThemeId::new(ThemeFamily::Gruvbox, ThemeVariant::Dark)
+        );
+
+        // Toggle variant -> Gruvbox Light (live preview)
+        let _ = update(&mut state, Action::ModalToggle);
+        assert_eq!(
+            state.theme,
+            ThemeId::new(ThemeFamily::Gruvbox, ThemeVariant::Light)
+        );
+
+        // Esc reverts to previous (GitHub Dark) and preserves sidebar & filter state
+        let _ = update(&mut state, Action::ModalCancel);
+        assert_eq!(state.modal, ModalState::None);
+        assert_eq!(state.theme, ThemeId::default());
+        assert_eq!(state.selected_sidebar, 1);
+        assert_eq!(state.filter_query, "rust");
+
+        // Re-open, move up (wraps to Gruvbox Dark), toggle to Gruvbox Light, Enter confirms
+        let _ = update(&mut state, Action::OpenThemePicker);
+        let _ = update(&mut state, Action::ModalMoveUp);
+        let _ = update(&mut state, Action::ModalToggle);
+        let _ = update(&mut state, Action::ModalConfirm);
+        assert_eq!(state.modal, ModalState::None);
+        assert_eq!(
+            state.theme,
+            ThemeId::new(ThemeFamily::Gruvbox, ThemeVariant::Light)
+        );
+        assert_eq!(state.selected_sidebar, 1);
+        assert_eq!(state.filter_query, "rust");
+        assert!(
+            state
+                .toast
+                .as_ref()
+                .is_some_and(|t| t.message.contains("GruvBox Light"))
+        );
     }
 }

@@ -5,7 +5,7 @@ use ratatui::widgets::{Paragraph, Wrap};
 
 use crate::app::{AppState, PaneFocus, SidebarEntry, SyncStatus};
 use crate::domain::Repository;
-use crate::ui::theme;
+use crate::ui::theme::{self, ThemePalette};
 
 /// Pure view-model representing the active bottom keybinding ribbon mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,10 +86,10 @@ impl RibbonItem {
         }
     }
 
-    fn key_style(self) -> ratatui::style::Style {
+    fn key_style(self, palette: &ThemePalette) -> ratatui::style::Style {
         match self.style {
-            RibbonStyle::Normal => theme::key_hint(),
-            RibbonStyle::Unsaved => theme::unsaved_ribbon_hint(),
+            RibbonStyle::Normal => palette.key_hint(),
+            RibbonStyle::Unsaved => palette.unsaved_ribbon_hint(),
         }
     }
 
@@ -133,6 +133,7 @@ const VIEWS_FOCUSED_ITEMS: &[RibbonItem] = &[
     RibbonItem::new("[Tab/Enter]", "Repos"),
     RibbonItem::new("[/]", "Filter"),
     RibbonItem::new("[r]", "Sync"),
+    RibbonItem::new("[t]", "Theme"),
     RibbonItem::new("[e]", "Export"),
     RibbonItem::new("[a]", "Account"),
     RibbonItem::new("[q]", "Quit"),
@@ -144,6 +145,7 @@ const LISTS_FOCUSED_ITEMS: &[RibbonItem] = &[
     RibbonItem::new("[d]", "Delete"),
     RibbonItem::new("[Tab/Enter]", "Repos"),
     RibbonItem::new("[r]", "Sync"),
+    RibbonItem::new("[t]", "Theme"),
     RibbonItem::new("[e]", "Export"),
     RibbonItem::new("[a]", "Account"),
     RibbonItem::new("[q]", "Quit"),
@@ -198,7 +200,7 @@ fn ribbon_items(ctx: RibbonContext) -> &'static [RibbonItem] {
 
 /// Builds a width-aware, priority-ordered keybinding ribbon line that never exceeds
 /// `max_width` display columns and never clips a hint mid-word.
-fn build_ribbon_line(ctx: RibbonContext, max_width: u16) -> Line<'static> {
+fn build_ribbon_line(ctx: RibbonContext, max_width: u16, palette: &ThemePalette) -> Line<'static> {
     let available = usize::from(max_width);
     let help_width = HELP_ITEM.display_width();
 
@@ -208,7 +210,7 @@ fn build_ribbon_line(ctx: RibbonContext, max_width: u16) -> Line<'static> {
 
     if available == help_width {
         return Line::from(vec![
-            Span::styled(HELP_ITEM.key, HELP_ITEM.key_style()),
+            Span::styled(HELP_ITEM.key, HELP_ITEM.key_style(palette)),
             Span::raw(" "),
             Span::raw(HELP_ITEM.label),
         ]);
@@ -229,7 +231,7 @@ fn build_ribbon_line(ctx: RibbonContext, max_width: u16) -> Line<'static> {
                 spans.push(Span::raw(" "));
                 used += 1;
             }
-            spans.push(Span::styled(item.key, item.key_style()));
+            spans.push(Span::styled(item.key, item.key_style(palette)));
             spans.push(Span::raw(" "));
             spans.push(Span::raw(item.label));
             used += item_w;
@@ -240,7 +242,7 @@ fn build_ribbon_line(ctx: RibbonContext, max_width: u16) -> Line<'static> {
     if has_items {
         spans.push(Span::raw(" "));
     }
-    spans.push(Span::styled(HELP_ITEM.key, HELP_ITEM.key_style()));
+    spans.push(Span::styled(HELP_ITEM.key, HELP_ITEM.key_style(palette)));
     spans.push(Span::raw(" "));
     spans.push(Span::raw(HELP_ITEM.label));
 
@@ -269,7 +271,13 @@ pub fn truncate_single_line(text: &str, max_chars: usize) -> String {
 
 /// Renders the bottom detail pane (selected repository Star List memberships + full wrapped
 /// description filling the dynamic pane height) and the contextual keybinding footer.
-pub fn render(frame: &mut Frame, area: Rect, state: &AppState, selected_repo: Option<&Repository>) {
+pub fn render(
+    frame: &mut Frame,
+    area: Rect,
+    state: &AppState,
+    selected_repo: Option<&Repository>,
+    palette: &ThemePalette,
+) {
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([Constraint::Min(0), Constraint::Length(1)])
@@ -295,7 +303,7 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState, selected_repo: Op
         (
             format!(" {} ", repo.name_with_owner),
             vec![
-                Line::from(Span::styled(lists_line, theme::muted())),
+                Line::from(Span::styled(lists_line, palette.muted())),
                 Line::from(raw_desc),
             ],
         )
@@ -306,18 +314,21 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState, selected_repo: Op
             " Details ".to_owned(),
             vec![Line::from(Span::styled(
                 "No repository selected.",
-                theme::muted(),
+                palette.muted(),
             ))],
         )
     };
 
     let detail = Paragraph::new(lines).wrap(Wrap { trim: true }).block(
-        theme::rounded_block(&title, false).padding(ratatui::widgets::Padding::horizontal(1)),
+        palette
+            .rounded_block(&title, false)
+            .padding(ratatui::widgets::Padding::horizontal(1)),
     );
     frame.render_widget(detail, chunks[0]);
 
     let ribbon_ctx = RibbonContext::from_state(state);
-    let footer = Paragraph::new(build_ribbon_line(ribbon_ctx, chunks[1].width));
+    let footer = Paragraph::new(build_ribbon_line(ribbon_ctx, chunks[1].width, palette))
+        .style(palette.surface_style());
     frame.render_widget(footer, chunks[1]);
 }
 
@@ -356,7 +367,15 @@ mod tests {
         let backend = TestBackend::new(70, 9);
         let mut terminal = Terminal::new(backend).expect("test backend");
         terminal
-            .draw(|f| render(f, f.area(), &state, state.selected_repository()))
+            .draw(|f| {
+                render(
+                    f,
+                    f.area(),
+                    &state,
+                    state.selected_repository(),
+                    &crate::ui::theme::palette(state.theme),
+                );
+            })
             .expect("draw");
         let text: String = terminal
             .backend()
@@ -439,7 +458,15 @@ mod tests {
         let backend = TestBackend::new(80, 6);
         let mut terminal = Terminal::new(backend).expect("test backend");
         terminal
-            .draw(|f| render(f, f.area(), &state, state.selected_repository()))
+            .draw(|f| {
+                render(
+                    f,
+                    f.area(),
+                    &state,
+                    state.selected_repository(),
+                    &crate::ui::theme::palette(state.theme),
+                );
+            })
             .expect("draw");
         let text: String = terminal
             .backend()
@@ -498,7 +525,8 @@ mod tests {
 
         for ctx in contexts {
             for width in 0u16..=200 {
-                let line = build_ribbon_line(ctx, width);
+                let p = crate::ui::theme::palette(crate::domain::ThemeId::default());
+                let line = build_ribbon_line(ctx, width, &p);
                 assert!(
                     line.width() <= usize::from(width),
                     "ribbon overflowed width {width} for {ctx:?}: width={}",
@@ -523,8 +551,9 @@ mod tests {
 
     #[test]
     fn responsive_ribbon_prioritizes_mode_actions_on_narrow_and_shows_all_on_wide() {
+        let p = crate::ui::theme::palette(crate::domain::ThemeId::default());
         // Narrow width: UnsavedOrder retains Push & Reset before Sort & Reverse.
-        let narrow = build_ribbon_line(RibbonContext::UnsavedOrder, 36);
+        let narrow = build_ribbon_line(RibbonContext::UnsavedOrder, 36, &p);
         let narrow_text: String = narrow.spans.iter().map(|s| s.content.as_ref()).collect();
         assert!(narrow_text.contains("[p] Push"));
         assert!(narrow_text.contains("[z] Reset"));
@@ -532,7 +561,7 @@ mod tests {
         assert!(!narrow_text.contains("[v] Reverse"));
 
         // Wide width: ReposFocused in Star List shows all hints including [q] Quit and [?] Help.
-        let wide = build_ribbon_line(RibbonContext::ReposFocused { in_star_list: true }, 160);
+        let wide = build_ribbon_line(RibbonContext::ReposFocused { in_star_list: true }, 160, &p);
         let wide_text: String = wide.spans.iter().map(|s| s.content.as_ref()).collect();
         assert!(wide_text.contains("[Enter/i] Detail"));
         assert!(wide_text.contains("Reorder"));
@@ -547,7 +576,8 @@ mod tests {
         state.selected_repo_ids.insert("R1".to_owned());
         assert_eq!(RibbonContext::from_state(&state), RibbonContext::Syncing);
 
-        let line = build_ribbon_line(RibbonContext::Syncing, 160);
+        let p = crate::ui::theme::palette(crate::domain::ThemeId::default());
+        let line = build_ribbon_line(RibbonContext::Syncing, 160, &p);
         let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
         assert!(text.contains("[q] Quit"));
         assert!(text.ends_with("[?] Help"));

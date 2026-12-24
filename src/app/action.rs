@@ -53,6 +53,7 @@ pub enum Action {
     OpenSelectedInBrowser,
     BrowserOpenCompleted(Result<String, String>),
     OpenAccountModal,
+    OpenThemePicker,
     AccountAuthSucceeded {
         login: String,
     },

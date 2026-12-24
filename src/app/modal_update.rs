@@ -248,6 +248,18 @@ pub(super) fn handle_modal_confirm(state: &mut AppState) -> Vec<Effect> {
             }
             Vec::new()
         }
+        ModalState::ThemePicker {
+            cursor_family,
+            cursor_variant,
+            ..
+        } => {
+            state.theme = crate::domain::ThemeId::new(cursor_family, cursor_variant);
+            state.toast = Some(Toast::success(format!(
+                "Theme: {}",
+                state.theme.display_name()
+            )));
+            Vec::new()
+        }
         ModalState::ConfirmPush {
             list_id,
             list_name,

@@ -115,6 +115,14 @@ fn map_modal_key(key: KeyEvent, normalized_code: KeyCode, modal: &ModalState) ->
                 _ => None,
             }
         }
+        ModalState::ThemePicker { .. } => match normalized_code {
+            KeyCode::Char('j') | KeyCode::Down => Some(Action::ModalMoveDown),
+            KeyCode::Char('k') | KeyCode::Up => Some(Action::ModalMoveUp),
+            KeyCode::Char('h' | 'l') | KeyCode::Left | KeyCode::Right => Some(Action::ModalToggle),
+            KeyCode::Enter => Some(Action::ModalConfirm),
+            KeyCode::Esc | KeyCode::Char('q') => Some(Action::ModalCancel),
+            _ => None,
+        },
         ModalState::Export { .. } => match key.code {
             KeyCode::Tab | KeyCode::Left | KeyCode::Right => Some(Action::ExportToggleScope),
             KeyCode::Up | KeyCode::Down => Some(Action::ExportToggleFormat),
@@ -202,6 +210,7 @@ fn map_normal_key(key: KeyEvent, normalized_code: KeyCode, state: &AppState) -> 
         KeyCode::Char('e') => Some(Action::OpenExportModal),
         KeyCode::Char('o') => Some(Action::OpenSelectedInBrowser),
         KeyCode::Char('a') => Some(Action::OpenAccountModal),
+        KeyCode::Char('t') => Some(Action::OpenThemePicker),
         KeyCode::Char('?') => Some(Action::ToggleHelp),
         KeyCode::Char('n') if state.focus == PaneFocus::Lists => Some(Action::OpenCreateListModal),
         KeyCode::Char('c') if state.focus == PaneFocus::Lists => Some(Action::OpenEditListModal),

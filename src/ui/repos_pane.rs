@@ -5,11 +5,17 @@ use ratatui::widgets::{Cell, Paragraph, Row, Table, TableState};
 
 use crate::app::{AppState, PaneFocus, SidebarEntry};
 use crate::domain::{Repository, compute_pagination, format_page_indicator};
-use crate::ui::theme;
+use crate::ui::theme::ThemePalette;
 
 /// Renders the right-hand Repositories table for the active sidebar entry.
 #[allow(clippy::too_many_lines)]
-pub fn render(frame: &mut Frame, area: Rect, state: &AppState, visible: &[&Repository]) {
+pub fn render(
+    frame: &mut Frame,
+    area: Rect,
+    state: &AppState,
+    visible: &[&Repository],
+    palette: &ThemePalette,
+) {
     let focused = state.focus == PaneFocus::Repos;
     let active_title = match state.active_sidebar_entry() {
         SidebarEntry::AllStars => format!(" All Stars ({}) ", visible.len()),
@@ -55,7 +61,7 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState, visible: &[&Repos
         .saturating_sub(badge_width)
         .saturating_sub(4);
 
-    let mut block = theme::rounded_block(&active_title, focused);
+    let mut block = palette.rounded_block(&active_title, focused);
     if !joined_badges.is_empty() {
         block = block.title_bottom(Line::from(format!(" {joined_badges} ")).left_aligned());
     }
@@ -70,7 +76,7 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState, visible: &[&Repos
 
     if visible.is_empty() {
         let empty = Paragraph::new("No repositories in this view.")
-            .style(theme::muted())
+            .style(palette.muted())
             .wrap(ratatui::widgets::Wrap { trim: true })
             .block(block.padding(ratatui::widgets::Padding::horizontal(1)));
         frame.render_widget(empty, area);
@@ -116,9 +122,9 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState, visible: &[&Repos
     ];
 
     let highlight = if focused {
-        theme::highlight_focused()
+        palette.highlight_focused()
     } else {
-        theme::highlight_unfocused()
+        palette.highlight_unfocused()
     };
 
     let mut table_state = TableState::default();
@@ -128,7 +134,8 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState, visible: &[&Repos
         .min(rows.len().saturating_sub(1));
     table_state.select(Some(rel_selected));
 
-    let header = Row::new(vec!["Repository", "Stars", "Language", "Updated"]).style(theme::muted());
+    let header =
+        Row::new(vec!["Repository", "Stars", "Language", "Updated"]).style(palette.muted());
     let table = Table::new(rows, widths)
         .header(header)
         .block(block)
@@ -197,7 +204,15 @@ mod tests {
         let backend = TestBackend::new(70, 12);
         let mut terminal = Terminal::new(backend).expect("test backend");
         terminal
-            .draw(|f| render(f, f.area(), &state, &state.visible_repos()))
+            .draw(|f| {
+                render(
+                    f,
+                    f.area(),
+                    &state,
+                    &state.visible_repos(),
+                    &crate::ui::theme::palette(state.theme),
+                );
+            })
             .expect("draw loading");
         let loading_text = buffer_text(&terminal);
         assert!(!loading_text.contains("Syncing Star Lists"));
@@ -207,7 +222,15 @@ mod tests {
         state.has_synced_once = true;
         state.repos.push(make_repo(1));
         terminal
-            .draw(|f| render(f, f.area(), &state, &state.visible_repos()))
+            .draw(|f| {
+                render(
+                    f,
+                    f.area(),
+                    &state,
+                    &state.visible_repos(),
+                    &crate::ui::theme::palette(state.theme),
+                );
+            })
             .expect("draw refresh");
         let refresh_text = buffer_text(&terminal);
         assert!(refresh_text.contains("org/repo-1"));
@@ -225,7 +248,15 @@ mod tests {
         let backend = TestBackend::new(80, 13);
         let mut terminal = Terminal::new(backend).expect("test backend");
         terminal
-            .draw(|f| render(f, f.area(), &state, &state.visible_repos()))
+            .draw(|f| {
+                render(
+                    f,
+                    f.area(),
+                    &state,
+                    &state.visible_repos(),
+                    &crate::ui::theme::palette(state.theme),
+                );
+            })
             .expect("draw repos");
         let top = row_text(&terminal, 0);
         let bottom = row_text(&terminal, 12);
@@ -262,7 +293,15 @@ mod tests {
 
         // Default GitHubOrder, no filter, no selection: clean top & bottom borders
         terminal
-            .draw(|f| render(f, f.area(), &state, &state.visible_repos()))
+            .draw(|f| {
+                render(
+                    f,
+                    f.area(),
+                    &state,
+                    &state.visible_repos(),
+                    &crate::ui::theme::palette(state.theme),
+                );
+            })
             .expect("draw default");
         let top = row_text(&terminal, 0);
         let bottom = row_text(&terminal, 9);
@@ -286,7 +325,15 @@ mod tests {
         state.selected_repo_ids.insert("R1".to_owned());
 
         terminal
-            .draw(|f| render(f, f.area(), &state, &state.visible_repos()))
+            .draw(|f| {
+                render(
+                    f,
+                    f.area(),
+                    &state,
+                    &state.visible_repos(),
+                    &crate::ui::theme::palette(state.theme),
+                );
+            })
             .expect("draw badges");
         let top = row_text(&terminal, 0);
         let bottom = row_text(&terminal, 9);
