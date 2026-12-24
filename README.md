@@ -3,10 +3,14 @@
 [![CI](https://github.com/subhatav/gh-starry/actions/workflows/ci.yml/badge.svg)](https://github.com/subhatav/gh-starry/actions/workflows/ci.yml)
 [![CodeQL](https://img.shields.io/badge/CodeQL-enabled-brightgreen.svg)](https://github.com/subhatav/gh-starry/security/code-scanning)
 [![Release](https://img.shields.io/github/v/release/subhatav/gh-starry?include_prereleases)](https://github.com/subhatav/gh-starry/releases)
+[![crates.io](https://img.shields.io/crates/v/gh-starry.svg)](https://crates.io/crates/gh-starry)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Ratatui](https://img.shields.io/badge/built%20with-Ratatui-000000.svg)](https://ratatui.rs)
 [![MSRV: 1.88+](https://img.shields.io/badge/rustc-1.88%2B-orange.svg)](Cargo.toml)
 
 A fast, lean Rust TUI for organizing, sorting, and reordering GitHub Star Lists directly on GitHub.com.
+
+![gh-starry demo](assets/demo.gif)
 
 ## Features
 
@@ -34,9 +38,9 @@ A fast, lean Rust TUI for organizing, sorting, and reordering GitHub Star Lists 
 ### Option 1: Pre-built Binaries (Recommended)
 
 1. Download your platform archive from [GitHub Releases](https://github.com/subhatav/gh-starry/releases):
-   - **macOS (Apple Silicon)**: `gh-starry-v*-aarch64-apple-darwin.tar.gz`
-   - **macOS (Intel)**: `gh-starry-v*-x86_64-apple-darwin.tar.gz`
    - **Windows (x86_64)**: `gh-starry-v*-x86_64-pc-windows-msvc.zip`
+   - **macOS (Silicon)**: `gh-starry-v*-aarch64-apple-darwin.tar.gz`
+   - **macOS (Intel)**: `gh-starry-v*-x86_64-apple-darwin.tar.gz`
 2. Extract `gh-starry` (or `gh-starry.exe`) into a directory on your OS `PATH`.
 3. Run it from any terminal:
 
@@ -69,6 +73,17 @@ Run `./target/release/gh-starry`, or install it to your Cargo `PATH`:
 ```sh
 cargo install --path .
 ```
+
+## CLI Usage
+
+Running without any argument launches the TUI. Utility flags and subcommands exit without entering the TUI:
+
+| Command | Description |
+|---|---|
+| `gh-starry` | Launch the interactive TUI |
+| `gh-starry help` · `-h` · `--help` | Show CLI usage (`gh-starry update --help` for update help) |
+| `gh-starry version` · `-v` · `-V` · `--version` | Print installed version |
+| `gh-starry update` · `-u` · `--update` | Check GitHub Releases and print the native upgrade command |
 
 ## Authentication
 
