@@ -53,6 +53,10 @@ jobs:
       - name: Dependency audit
         run: cargo deny check
 
+      - name: Package check
+        if: runner.os == 'macOS'
+        run: cargo package --locked
+
   msrv:
     name: MSRV (1.88)
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
