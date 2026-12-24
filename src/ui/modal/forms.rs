@@ -1,11 +1,11 @@
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{
-    Block, BorderType, Borders, Clear, List, ListItem, ListState, Paragraph, Wrap,
-};
+use ratatui::widgets::{Block, BorderType, Borders, Clear, List, ListItem, ListState, Paragraph};
 
-use super::{compute_modal_rect, compute_paragraph_modal_dims, render_paragraph_modal};
+use super::{
+    ModalKeyHint, compute_modal_rect, render_modal_footer, render_scrollable_modal_with_hints,
+};
 use crate::app::TriState;
 use crate::ui::theme::ThemePalette;
 
@@ -18,44 +18,54 @@ pub(super) fn render_manage_lists(
 ) {
     let title = format!(" Manage Lists ({target_count} repo(s)) ");
     if entries.is_empty() {
-        let lines = vec![
-            Line::from(Span::styled(
-                "No Star Lists yet. Press 'n' in Lists pane to create one.",
-                palette.muted(),
-            )),
-            Line::from(""),
-            Line::from(vec![
-                Span::styled("[Esc/q] ", palette.key_hint()),
-                Span::raw("Close"),
-            ]),
-        ];
-        render_paragraph_modal(frame, &title, lines, palette.modal_border(), palette);
+        let lines = vec![Line::from(Span::styled(
+            "No Star Lists yet. Press 'n' in Lists pane to create one.",
+            palette.muted(),
+        ))];
+        let hints = [ModalKeyHint::cancel("Esc/q", "Close")];
+        render_scrollable_modal_with_hints(
+            frame,
+            &title,
+            lines,
+            0,
+            &hints,
+            palette.modal_border(),
+            palette,
+        );
         return;
     }
 
-    let hints_line = Line::from(vec![
-        Span::styled("[j/k] ", palette.key_hint()),
-        Span::raw("Nav  "),
-        Span::styled("[Space] ", palette.key_hint()),
-        Span::raw("Toggle  "),
-        Span::styled("[Enter] ", palette.key_hint()),
-        Span::raw("Save  "),
-        Span::styled("[Esc] ", palette.key_hint()),
-        Span::raw("Cancel"),
-    ]);
+    let hints = [
+        ModalKeyHint::nav("j/k", "Nav"),
+        ModalKeyHint::nav("Space", "Toggle"),
+        ModalKeyHint::primary("Enter", "Save"),
+        ModalKeyHint::cancel("Esc", "Cancel"),
+    ];
     let longest_item = entries
         .iter()
         .map(|entry| entry.list_name.chars().count().saturating_add(6))
         .max()
         .unwrap_or(16);
-    let hints_w = hints_line
-        .spans
+    let hints_w: usize = hints
         .iter()
-        .map(|s| s.content.chars().count())
-        .sum::<usize>();
-    let content_w = u16::try_from(longest_item.max(hints_w)).unwrap_or(u16::MAX);
-    // entries + 1 blank separator + 1 hints row
-    let content_h = u16::try_from(entries.len().saturating_add(2)).unwrap_or(u16::MAX);
+        .enumerate()
+        .map(|(i, h)| {
+            h.key
+                .chars()
+                .count()
+                .saturating_add(3)
+                .saturating_add(h.label.chars().count())
+                .saturating_add(if i == 0 { 0 } else { 2 })
+        })
+        .sum();
+    let content_w = u16::try_from(longest_item.max(hints_w).saturating_add(2)).unwrap_or(u16::MAX);
+    let probe = compute_modal_rect(&title, content_w, 1, frame.area());
+    let footer_lines =
+        render_modal_footer(&hints, probe.inner_width.saturating_sub(2).max(1), palette);
+    let footer_h = u16::try_from(footer_lines.len()).unwrap_or(2);
+    let content_h = u16::try_from(entries.len())
+        .unwrap_or(u16::MAX)
+        .saturating_add(footer_h);
     let dims = compute_modal_rect(&title, content_w, content_h, frame.area());
 
     frame.render_widget(Clear, dims.rect);
@@ -71,7 +81,7 @@ pub(super) fn render_manage_lists(
 
     let chunks = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Min(1), Constraint::Length(1)])
+        .constraints([Constraint::Min(1), Constraint::Length(footer_h)])
         .split(inner);
 
     let items: Vec<ListItem> = entries
@@ -93,7 +103,7 @@ pub(super) fn render_manage_lists(
         .highlight_style(palette.highlight_focused())
         .highlight_symbol("▸ ");
     frame.render_stateful_widget(list, chunks[0], &mut list_state);
-    frame.render_widget(Paragraph::new(hints_line), chunks[1]);
+    frame.render_widget(Paragraph::new(footer_lines), chunks[1]);
 }
 
 pub(super) fn render_export(
@@ -120,17 +130,16 @@ pub(super) fn render_export(
     if let Some(err) = validation_error {
         lines.push(Line::from(Span::styled(err, palette.error_style())));
     }
-    lines.push(Line::from(""));
-    lines.push(Line::from(vec![
-        Span::styled("[Enter] ", palette.success_style()),
-        Span::raw("Export   "),
-        Span::styled("[Esc] ", palette.key_hint()),
-        Span::raw("Cancel"),
-    ]));
-    render_paragraph_modal(
+    let hints = [
+        ModalKeyHint::primary("Enter", "Export"),
+        ModalKeyHint::cancel("Esc", "Cancel"),
+    ];
+    render_scrollable_modal_with_hints(
         frame,
         " Export Star Lists ",
         lines,
+        0,
+        &hints,
         palette.modal_border(),
         palette,
     );
@@ -189,15 +198,20 @@ pub(super) fn render_account_auth(
     } else if let Some(err) = error {
         lines.push(Line::from(Span::styled(err, palette.error_style())));
     }
-    lines.push(Line::from(""));
     let cancel_label = if is_onboarding { "Quit" } else { "Cancel" };
-    lines.push(Line::from(vec![
-        Span::styled("[Enter] ", palette.success_style()),
-        Span::raw("Validate & Connect   "),
-        Span::styled("[Esc] ", palette.key_hint()),
-        Span::raw(cancel_label),
-    ]));
-    render_paragraph_modal(frame, title, lines, palette.modal_border(), palette);
+    let hints = [
+        ModalKeyHint::primary("Enter", "Validate & Connect"),
+        ModalKeyHint::cancel("Esc", cancel_label),
+    ];
+    render_scrollable_modal_with_hints(
+        frame,
+        title,
+        lines,
+        0,
+        &hints,
+        palette.modal_border(),
+        palette,
+    );
 }
 
 #[allow(clippy::too_many_lines, clippy::too_many_arguments)]
@@ -294,20 +308,19 @@ pub(super) fn render_list_form_modal(
     if let Some(err) = validation_error {
         lines.push(Line::from(Span::styled(err, palette.error_style())));
     }
-    lines.push(Line::from(Span::styled(
-        format!("Tab/↑↓: Field · Space: Toggle Privacy · Enter: {submit_label} · Esc: Cancel"),
-        palette.muted(),
-    )));
-
-    let dims = compute_paragraph_modal_dims(title, &lines, frame.area());
-    frame.render_widget(Clear, dims.rect);
-    let widget = Paragraph::new(lines).wrap(Wrap { trim: true }).block(
-        Block::default()
-            .title(title)
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .border_style(palette.modal_border())
-            .style(palette.surface_elevated_style()),
+    let hints = [
+        ModalKeyHint::nav("Tab/↑↓", "Field"),
+        ModalKeyHint::nav("Space", "Privacy"),
+        ModalKeyHint::primary("Enter", submit_label),
+        ModalKeyHint::cancel("Esc", "Cancel"),
+    ];
+    render_scrollable_modal_with_hints(
+        frame,
+        title,
+        lines,
+        0,
+        &hints,
+        palette.modal_border(),
+        palette,
     );
-    frame.render_widget(widget, dims.rect);
 }

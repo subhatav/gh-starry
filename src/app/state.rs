@@ -220,6 +220,8 @@ pub enum ModalState {
     PushInProgress(PushProgress),
     ConfirmQuit {
         dirty_count: usize,
+        active_sync: bool,
+        active_push: bool,
     },
     Export {
         scope: ExportScope,
@@ -247,6 +249,33 @@ pub enum ModalState {
     },
 }
 
+/// Pure, lightweight animation state driven by `Action::Tick` regardless of open modals.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct AnimationState {
+    pub tick: u64,
+    pub action_pulse_ticks: u8,
+    pub active_action_label: Option<&'static str>,
+}
+
+impl AnimationState {
+    /// Starts or refreshes a brief active-cadence pulse for user action feedback.
+    pub fn trigger_pulse(&mut self, label: &'static str, ticks: u8) {
+        self.action_pulse_ticks = ticks;
+        self.active_action_label = Some(label);
+    }
+
+    /// Advances the animation frame counter and decays any active action pulse.
+    pub fn advance(&mut self) {
+        self.tick = self.tick.wrapping_add(1);
+        if self.action_pulse_ticks > 0 {
+            self.action_pulse_ticks -= 1;
+            if self.action_pulse_ticks == 0 {
+                self.active_action_label = None;
+            }
+        }
+    }
+}
+
 /// Complete in-memory TUI application state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[allow(clippy::struct_excessive_bools)]
@@ -270,6 +299,7 @@ pub struct AppState {
     pub sync_status: SyncStatus,
     pub sync_progress: Option<SyncProgress>,
     pub spinner_frame: usize,
+    pub animation: AnimationState,
     pub has_synced_once: bool,
     pub lists_page_size: usize,
     pub repos_page_size: usize,
@@ -302,6 +332,7 @@ impl Default for AppState {
             sync_status: SyncStatus::default(),
             sync_progress: None,
             spinner_frame: 0,
+            animation: AnimationState::default(),
             has_synced_once: false,
             lists_page_size: 10,
             repos_page_size: 20,
@@ -315,6 +346,29 @@ impl Default for AppState {
 }
 
 impl AppState {
+    /// Returns `true` when a background sync or push operation is currently active.
+    #[must_use]
+    pub fn has_active_operation(&self) -> bool {
+        matches!(self.sync_status, SyncStatus::Loading)
+            || matches!(self.modal, ModalState::PushInProgress(_))
+    }
+
+    /// Returns `true` when the adaptive tick loop should run at active cadence (80ms)
+    /// rather than idle cadence (200ms).
+    #[must_use]
+    pub fn is_animation_active(&self) -> bool {
+        self.has_active_operation()
+            || self.mutation_in_flight
+            || self.animation.action_pulse_ticks > 0
+            || matches!(
+                self.modal,
+                ModalState::AccountAuth {
+                    validating: true,
+                    ..
+                }
+            )
+    }
+
     /// Returns `true` during initial startup sync when no lists or repositories
     /// have been loaded yet.
     #[must_use]

@@ -4,9 +4,34 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
-use crate::app::{AppState, SyncStatus, ToastKind};
+use crate::app::{AppState, ModalState, SyncStatus, ToastKind};
 use crate::domain::RateLimit;
 use crate::ui::theme::ThemePalette;
+
+const STAR_SHIMMER_FRAMES: &[&str] = &["*", "+", "⋆", "·", "⋆", "+"];
+
+/// Returns the current shimmering star glyph for the brand motif (zero allocations).
+#[must_use]
+pub fn shimmer_star(tick: u64) -> &'static str {
+    let idx =
+        usize::try_from(tick % u64::try_from(STAR_SHIMMER_FRAMES.len()).unwrap_or(1)).unwrap_or(0);
+    STAR_SHIMMER_FRAMES.get(idx).copied().unwrap_or("*")
+}
+
+/// Builds the calm idle `● Ready` indicator where only the dot softly breathes
+/// between `animation_accent` and `muted` (~800ms per half-cycle at 200ms idle cadence).
+#[must_use]
+pub fn build_idle_ready_line(tick: u64, palette: &ThemePalette) -> Line<'static> {
+    let dot_style = if (tick / 4).is_multiple_of(2) {
+        palette.animation_accent_style()
+    } else {
+        palette.muted()
+    };
+    Line::from(vec![
+        Span::styled("●", dot_style),
+        Span::styled(" Ready", palette.muted()),
+    ])
+}
 
 /// Formats the GitHub API rate-limit indicator responsively based on available terminal width
 /// so it never overflows or clips off-screen at any usable width (`>= 60` columns).
@@ -76,13 +101,18 @@ fn format_status_line(
     Line::from(Span::styled(format!("{prefix} {clean}"), style))
 }
 
-/// Renders the 3-zone Top Header Bar:
-/// - Left: `gh-starry` + optional `@username`
-/// - Center: live status / sync / toast message
+/// Renders the redesigned 3-zone Alive Top Status Bar:
+/// - Left: shimmering star motif + `gh-starry` + optional `@username`
+/// - Center: live state pill (spinner/progress/action pulse/toast/badges) or subtle sweeping constellation wave
 /// - Right: responsively abbreviated GitHub API Rate Limit
+#[allow(clippy::too_many_lines)]
 pub fn render(frame: &mut Frame, area: Rect, state: &AppState, palette: &ThemePalette) {
-    let mut left_spans = vec![Span::styled(" gh-starry", palette.header_title())];
-    let mut left_len = " gh-starry".len();
+    let mut left_spans = vec![
+        Span::raw(" "),
+        Span::styled("*", palette.animation_accent_style()),
+        Span::styled(" gh-starry", palette.header_title()),
+    ];
+    let mut left_len = " * gh-starry".chars().count();
     if let Some(login) = &state.viewer_login {
         let user_text = format!(" · @{login}");
         left_len = left_len.saturating_add(user_text.chars().count());
@@ -110,7 +140,26 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState, palette: &ThemePa
         zones[0],
     );
 
-    let center_line = if state.mutation_in_flight {
+    let center_line = if matches!(&state.modal, ModalState::PushInProgress(_)) {
+        format_status_line(StatusVisualKind::Info, "PUSH ACTIVE", palette)
+    } else if matches!(
+        &state.modal,
+        ModalState::AccountAuth {
+            validating: true,
+            ..
+        }
+    ) {
+        format_status_line(StatusVisualKind::Info, "AUTHENTICATING", palette)
+    } else if matches!(
+        &state.modal,
+        ModalState::AccountAuth {
+            validating: false,
+            ..
+        }
+    ) && state.viewer_login.is_none()
+    {
+        format_status_line(StatusVisualKind::Info, "SIGN IN", palette)
+    } else if state.mutation_in_flight {
         format_status_line(
             StatusVisualKind::Loading {
                 spinner: state.spinner_glyph(),
@@ -118,18 +167,22 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState, palette: &ThemePa
             "Saving...",
             palette,
         )
-    } else if state.sync_status == SyncStatus::Loading && state.has_synced_once {
-        let summary = state.sync_progress.as_ref().map_or_else(
-            || "Syncing...".to_owned(),
-            crate::domain::SyncProgress::format_summary,
-        );
-        format_status_line(
-            StatusVisualKind::Loading {
-                spinner: state.spinner_glyph(),
-            },
-            &summary,
-            palette,
-        )
+    } else if state.sync_status == SyncStatus::Loading {
+        if state.has_synced_once {
+            let summary = state.sync_progress.as_ref().map_or_else(
+                || "Syncing...".to_owned(),
+                crate::domain::SyncProgress::format_summary,
+            );
+            format_status_line(
+                StatusVisualKind::Loading {
+                    spinner: state.spinner_glyph(),
+                },
+                &summary,
+                palette,
+            )
+        } else {
+            format_status_line(StatusVisualKind::Info, "SYNC ACTIVE", palette)
+        }
     } else if let Some(toast) = &state.toast {
         let kind = match toast.kind {
             ToastKind::Info => StatusVisualKind::Info,
@@ -137,11 +190,23 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState, palette: &ThemePa
             ToastKind::Error => StatusVisualKind::Error,
         };
         format_status_line(kind, &toast.message, palette)
+    } else if state.animation.action_pulse_ticks > 0
+        && let Some(label) = state.animation.active_action_label
+    {
+        Line::from(vec![
+            Span::styled(
+                shimmer_star(state.animation.tick),
+                palette.animation_accent_style(),
+            ),
+            Span::raw(" "),
+            Span::styled(label, palette.animation_accent_style()),
+        ])
     } else if let SyncStatus::Error(msg) = &state.sync_status {
         format_status_line(StatusVisualKind::Error, &format!("Error: {msg}"), palette)
     } else {
         let selected_count = state.selected_repo_ids.len();
         let is_dirty = state.active_list_is_dirty();
+        let is_filtered = !state.filter_query.is_empty();
         let mut spans = Vec::new();
         if selected_count > 0 {
             spans.push(Span::styled(
@@ -155,7 +220,17 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState, palette: &ThemePa
             }
             spans.push(Span::styled(" ● UNSAVED ORDER ", palette.unsaved_badge()));
         }
-        Line::from(spans)
+        if is_filtered {
+            if !spans.is_empty() {
+                spans.push(Span::raw(" "));
+            }
+            spans.push(Span::styled(" ● FILTERED ", palette.selection_badge()));
+        }
+        if spans.is_empty() {
+            build_idle_ready_line(state.animation.tick, palette)
+        } else {
+            Line::from(spans)
+        }
     };
     frame.render_widget(
         Paragraph::new(center_line)
@@ -218,6 +293,38 @@ mod tests {
             .0,
             "4980/5k"
         );
+    }
+
+    #[test]
+    fn shimmer_star_and_constellation_wave_progress_across_ticks_and_themes() {
+        let s0 = shimmer_star(0);
+        let s3 = shimmer_star(3);
+        assert_ne!(s0, s3);
+
+        for theme in [
+            crate::domain::ThemeId::new(
+                crate::domain::ThemeFamily::GitHub,
+                crate::domain::ThemeVariant::Dark,
+            ),
+            crate::domain::ThemeId::new(
+                crate::domain::ThemeFamily::GitHub,
+                crate::domain::ThemeVariant::Light,
+            ),
+            crate::domain::ThemeId::new(
+                crate::domain::ThemeFamily::Gruvbox,
+                crate::domain::ThemeVariant::Dark,
+            ),
+            crate::domain::ThemeId::new(
+                crate::domain::ThemeFamily::Gruvbox,
+                crate::domain::ThemeVariant::Light,
+            ),
+        ] {
+            let p = crate::ui::theme::palette(theme);
+            let bright = build_idle_ready_line(0, &p);
+            let dim = build_idle_ready_line(4, &p);
+            assert_eq!(bright.spans[0].style, p.animation_accent_style());
+            assert_eq!(dim.spans[0].style, p.muted());
+        }
     }
 
     #[test]

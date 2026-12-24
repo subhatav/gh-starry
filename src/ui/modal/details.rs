@@ -1,7 +1,7 @@
 use ratatui::Frame;
 use ratatui::text::{Line, Span};
 
-use super::render_scrollable_modal;
+use super::{ModalKeyHint, render_scrollable_modal_with_hints};
 use crate::app::AppState;
 use crate::ui::theme::ThemePalette;
 
@@ -61,19 +61,17 @@ pub(super) fn render_list_detail(
         Line::from(Span::styled(description, desc_style)),
     ];
 
-    let footer = Line::from(vec![
-        Span::styled("[j/k] ", palette.key_hint()),
-        Span::raw("Scroll  "),
-        Span::styled("[Esc/q/Enter/i] ", palette.key_hint()),
-        Span::raw("Close"),
-    ]);
+    let hints = [
+        ModalKeyHint::nav("j/k", "Scroll"),
+        ModalKeyHint::cancel("Esc/q/Enter/i", "Close"),
+    ];
 
-    render_scrollable_modal(
+    render_scrollable_modal_with_hints(
         frame,
         " List Details ",
         lines,
         scroll,
-        Some(footer),
+        &hints,
         palette.modal_border(),
         palette,
     );
@@ -166,19 +164,17 @@ pub(super) fn render_repo_detail(
     let list_names = state.list_names_for_repo(repo);
     let lines = build_repo_detail_lines(repo, &list_names, palette);
 
-    let footer = Line::from(vec![
-        Span::styled("[j/k] ", palette.key_hint()),
-        Span::raw("Scroll  "),
-        Span::styled("[Esc/q/Enter/i] ", palette.key_hint()),
-        Span::raw("Close"),
-    ]);
+    let hints = [
+        ModalKeyHint::nav("j/k", "Scroll"),
+        ModalKeyHint::cancel("Esc/q/Enter/i", "Close"),
+    ];
 
-    render_scrollable_modal(
+    render_scrollable_modal_with_hints(
         frame,
         " Repository Details ",
         lines,
         scroll,
-        Some(footer),
+        &hints,
         palette.modal_border(),
         palette,
     );

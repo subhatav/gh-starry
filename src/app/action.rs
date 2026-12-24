@@ -88,6 +88,7 @@ pub enum Action {
     },
     MutationFailed(String),
     Quit,
+    ForceQuit,
 }
 
 /// Side effects requested by pure state transitions, executed by the async runtime.
