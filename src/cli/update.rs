@@ -364,4 +364,37 @@ mod tests {
         assert!(standalone_text.contains("Download the latest release:"));
         assert!(standalone_text.contains(&release.html_url));
     }
+
+    #[test]
+    fn evaluates_prerelease_and_rejects_invalid_versions() {
+        let stable = ReleaseInfo {
+            tag_name: "v0.5.0".to_owned(),
+            html_url: "https://github.com/subhatav/gh-starry/releases/tag/v0.5.0".to_owned(),
+        };
+        let prerelease = ReleaseInfo {
+            tag_name: "v0.5.0-rc.1".to_owned(),
+            html_url: "https://github.com/subhatav/gh-starry/releases/tag/v0.5.0-rc.1".to_owned(),
+        };
+        let invalid = ReleaseInfo {
+            tag_name: "not-a-version".to_owned(),
+            html_url: "https://github.com/subhatav/gh-starry/releases".to_owned(),
+        };
+
+        assert!(matches!(
+            evaluate_update("0.5.0-rc.1", &stable, InstallMethod::Cargo),
+            Ok(UpdateCheckOutcome::UpdateAvailable { .. })
+        ));
+        assert!(matches!(
+            evaluate_update("0.5.0", &prerelease, InstallMethod::Cargo),
+            Ok(UpdateCheckOutcome::UpToDate { .. })
+        ));
+        assert!(matches!(
+            evaluate_update("0.5.0", &invalid, InstallMethod::Cargo),
+            Err(CliError::UpdateCheckFailed(_))
+        ));
+        assert!(matches!(
+            evaluate_update("bad", &stable, InstallMethod::Cargo),
+            Err(CliError::UpdateCheckFailed(_))
+        ));
+    }
 }
