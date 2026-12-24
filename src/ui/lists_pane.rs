@@ -66,6 +66,10 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
     }
 
     if state.lists.is_empty() {
+        if state.is_first_load_syncing() {
+            frame.render_widget(lists_block, chunks[1]);
+            return;
+        }
         let empty = Paragraph::new("No lists yet. Press 'n' to create one.")
             .style(theme::muted())
             .wrap(ratatui::widgets::Wrap { trim: true })

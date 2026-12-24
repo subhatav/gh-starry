@@ -371,7 +371,20 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
             state.modal = ModalState::None;
             Vec::new()
         }
-        Action::ModalConfirm => handle_modal_confirm(state),
+        Action::ModalConfirm => {
+            if matches!(
+                state.modal,
+                ModalState::ListForm { .. }
+                    | ModalState::ConfirmDeleteList { .. }
+                    | ModalState::ManageLists { .. }
+                    | ModalState::SortPicker { .. }
+                    | ModalState::ConfirmPush { .. }
+            ) && block_if_syncing(state)
+            {
+                return Vec::new();
+            }
+            handle_modal_confirm(state)
+        }
         other => {
             if state.modal != ModalState::None {
                 return Vec::new();
@@ -568,6 +581,9 @@ fn handle_normal_action(state: &mut AppState, action: &Action) -> Vec<Effect> {
             Vec::new()
         }
         Action::OpenCreateListModal => {
+            if block_if_syncing(state) {
+                return Vec::new();
+            }
             if state.mutation_in_flight {
                 state.toast = Some(Toast::info("Mutation already in flight..."));
                 return Vec::new();
@@ -583,6 +599,9 @@ fn handle_normal_action(state: &mut AppState, action: &Action) -> Vec<Effect> {
             Vec::new()
         }
         Action::OpenEditListModal => {
+            if block_if_syncing(state) {
+                return Vec::new();
+            }
             if state.mutation_in_flight {
                 state.toast = Some(Toast::info("Mutation already in flight..."));
                 return Vec::new();
@@ -615,6 +634,9 @@ fn handle_normal_action(state: &mut AppState, action: &Action) -> Vec<Effect> {
             Vec::new()
         }
         Action::OpenDeleteListModal => {
+            if block_if_syncing(state) {
+                return Vec::new();
+            }
             if state.mutation_in_flight {
                 state.toast = Some(Toast::info("Mutation already in flight..."));
                 return Vec::new();
@@ -638,10 +660,16 @@ fn handle_normal_action(state: &mut AppState, action: &Action) -> Vec<Effect> {
             Vec::new()
         }
         Action::OpenManageListsModal => {
+            if block_if_syncing(state) {
+                return Vec::new();
+            }
             open_manage_lists_modal(state);
             Vec::new()
         }
         Action::OpenSortPicker => {
+            if block_if_syncing(state) {
+                return Vec::new();
+            }
             if state.active_user_list().is_none() {
                 state.toast = Some(Toast::info("Select a user Star List to sort and reorder"));
                 return Vec::new();
@@ -650,22 +678,37 @@ fn handle_normal_action(state: &mut AppState, action: &Action) -> Vec<Effect> {
             Vec::new()
         }
         Action::ReverseOrder => {
+            if block_if_syncing(state) {
+                return Vec::new();
+            }
             reverse_active_list_order(state);
             Vec::new()
         }
         Action::MoveRepoDown => {
+            if block_if_syncing(state) {
+                return Vec::new();
+            }
             move_selected_repo(state, true);
             Vec::new()
         }
         Action::MoveRepoUp => {
+            if block_if_syncing(state) {
+                return Vec::new();
+            }
             move_selected_repo(state, false);
             Vec::new()
         }
         Action::ResetOrder => {
+            if block_if_syncing(state) {
+                return Vec::new();
+            }
             reset_active_list_order(state);
             Vec::new()
         }
         Action::OpenPushConfirm => {
+            if block_if_syncing(state) {
+                return Vec::new();
+            }
             open_push_confirm_modal(state);
             Vec::new()
         }
@@ -727,6 +770,17 @@ fn handle_normal_action(state: &mut AppState, action: &Action) -> Vec<Effect> {
         }
         _ => Vec::new(),
     }
+}
+
+const SYNC_MUTATION_GUARD_MSG: &str =
+    "Sync in progress — mutations are disabled until sync finishes";
+
+fn block_if_syncing(state: &mut AppState) -> bool {
+    if state.sync_status == SyncStatus::Loading {
+        state.toast = Some(Toast::info(SYNC_MUTATION_GUARD_MSG));
+        return true;
+    }
+    false
 }
 
 fn reverse_active_list_order(state: &mut AppState) {
@@ -1712,5 +1766,57 @@ mod tests {
         assert_eq!(state.lists[0].name, "Rustacean");
         assert_eq!(state.lists[0].description, None);
         assert!(state.lists[0].is_private);
+    }
+
+    #[test]
+    fn sync_mutation_guard_blocks_all_mutations_and_recovers_after_sync() {
+        let mut state = AppState::new();
+        let _ = update(&mut state, Action::SyncSucceeded(sample_snapshot()));
+        state.selected_sidebar = 2; // L1
+        state.sync_status = SyncStatus::Loading;
+
+        let blocked_actions = [
+            Action::OpenCreateListModal,
+            Action::OpenEditListModal,
+            Action::OpenDeleteListModal,
+            Action::OpenManageListsModal,
+            Action::OpenSortPicker,
+            Action::ReverseOrder,
+            Action::MoveRepoDown,
+            Action::MoveRepoUp,
+            Action::ResetOrder,
+            Action::OpenPushConfirm,
+        ];
+
+        for action in blocked_actions {
+            state.toast = None;
+            let effects = update(&mut state, action.clone());
+            assert!(effects.is_empty(), "expected no effects for {action:?}");
+            assert_eq!(
+                state.modal,
+                ModalState::None,
+                "expected no modal for {action:?}"
+            );
+            assert!(
+                state.staged_orders.is_empty(),
+                "expected no staged order change for {action:?}"
+            );
+            assert_eq!(
+                state.toast.as_ref().map(|t| t.message.as_str()),
+                Some(SYNC_MUTATION_GUARD_MSG),
+                "expected sync-guard toast for {action:?}"
+            );
+        }
+
+        // Read-only actions remain responsive while syncing.
+        let _ = update(&mut state, Action::ToggleFocus);
+        let _ = update(&mut state, Action::Quit);
+        assert!(state.should_quit);
+
+        // Once sync finishes, mutations work again.
+        state.should_quit = false;
+        state.sync_status = SyncStatus::Idle;
+        let _ = update(&mut state, Action::OpenCreateListModal);
+        assert!(matches!(state.modal, ModalState::ListForm { .. }));
     }
 }

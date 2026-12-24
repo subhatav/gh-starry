@@ -140,6 +140,9 @@ pub fn render(frame: &mut Frame, state: &AppState) {
     repos_pane::render(frame, horizontal[1], state, &visible_repos);
     detail_pane::render(frame, vertical[2], state, selected_repo);
     modal::render(frame, state);
+    if state.modal == crate::app::ModalState::None && state.is_first_load_syncing() {
+        modal::render_sync_overlay(frame, state);
+    }
 }
 
 fn render_too_small(frame: &mut Frame, area: Rect) {
@@ -226,6 +229,57 @@ mod tests {
             text.contains("│ No repository selected."),
             "detail pane empty state should have horizontal padding"
         );
+    }
+
+    #[test]
+    fn first_load_sync_shows_centered_modal_and_keeps_panes_quiet() {
+        use crate::domain::{SyncPhase, SyncProgress};
+
+        let mut state = AppState::new();
+        state.sync_status = crate::app::SyncStatus::Loading;
+        state.sync_progress = Some(SyncProgress {
+            phase: SyncPhase::FetchingLists,
+            lists_loaded: 3,
+            lists_total: Some(10),
+            repos_loaded: 0,
+            repos_total: None,
+        });
+        let backend = TestBackend::new(120, 30);
+        let mut terminal = Terminal::new(backend).expect("test backend");
+        terminal.draw(|f| render(f, &state)).expect("draw");
+        let text = buffer_text(&terminal);
+        assert!(text.contains("Syncing with GitHub"));
+        assert!(text.contains("Syncing Star Lists... 3/10"));
+        assert!(!text.contains("No lists yet."));
+        assert!(!text.contains("No repositories in this view."));
+        assert!(!text.contains("No repository selected."));
+    }
+
+    #[test]
+    fn manual_refresh_omits_sync_modal_and_keeps_data_visible() {
+        use crate::domain::Repository;
+
+        let mut state = AppState::new();
+        state.sync_status = crate::app::SyncStatus::Loading;
+        state.has_synced_once = true;
+        state.repos.push(Repository {
+            id: "R1".to_owned(),
+            name_with_owner: "org/repo-1".to_owned(),
+            url: "https://github.com/org/repo-1".to_owned(),
+            description: Some("desc".to_owned()),
+            stargazer_count: 10,
+            primary_language: Some("Rust".to_owned()),
+            topics: Vec::new(),
+            starred_at: "2026-01-01T00:00:00Z".to_owned(),
+            updated_at: "2026-01-01T00:00:00Z".to_owned(),
+            list_ids: Vec::new(),
+        });
+        let backend = TestBackend::new(120, 30);
+        let mut terminal = Terminal::new(backend).expect("test backend");
+        terminal.draw(|f| render(f, &state)).expect("draw");
+        let text = buffer_text(&terminal);
+        assert!(!text.contains("Syncing with GitHub"));
+        assert!(text.contains("org/repo-1"));
     }
 
     #[test]

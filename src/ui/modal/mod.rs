@@ -218,6 +218,37 @@ pub fn render(frame: &mut Frame, state: &AppState) {
     }
 }
 
+/// Renders the centered first-load sync overlay using the shared generic modal frame.
+pub fn render_sync_overlay(frame: &mut Frame, state: &AppState) {
+    let spinner = state.spinner_glyph();
+    let summary = state.sync_progress.as_ref().map_or_else(
+        || "Connecting to GitHub...".to_owned(),
+        crate::domain::SyncProgress::format_summary,
+    );
+    let lines = vec![
+        Line::from(""),
+        Line::from(Span::styled(
+            format!(" {spinner} {summary} "),
+            theme::loading_style(),
+        ))
+        .alignment(ratatui::layout::Alignment::Center),
+        Line::from(""),
+    ];
+    let footer = Line::from(Span::styled(
+        "Press q or Ctrl+C at any time to quit",
+        theme::muted(),
+    ))
+    .alignment(ratatui::layout::Alignment::Center);
+    render_scrollable_modal(
+        frame,
+        " Syncing with GitHub ",
+        lines,
+        0,
+        Some(footer),
+        theme::border_focused(),
+    );
+}
+
 /// Renders a centered, content-fitted modal with rounded borders, safe terminal clamping,
 /// optional vertical scrolling with a right-aligned scroll indicator, and an optional pinned footer.
 pub(super) fn render_scrollable_modal(
