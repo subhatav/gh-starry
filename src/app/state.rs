@@ -58,11 +58,17 @@ pub enum ToastKind {
     Error,
 }
 
+/// Default TTL in ticks (~3s at 200ms idle cadence) for Info/Success toasts.
+pub const DEFAULT_TOAST_TTL_TICKS: u8 = 15;
+/// Default TTL in ticks (~5s at 200ms idle cadence) for Error toasts.
+pub const DEFAULT_ERROR_TOAST_TTL_TICKS: u8 = 25;
+
 /// Transient notification rendered in the status/footer area.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Toast {
     pub kind: ToastKind,
     pub message: String,
+    pub remaining_ticks: u8,
 }
 
 fn normalize_status_message(message: impl Into<String>) -> String {
@@ -81,6 +87,7 @@ impl Toast {
         Self {
             kind: ToastKind::Info,
             message: normalize_status_message(message),
+            remaining_ticks: DEFAULT_TOAST_TTL_TICKS,
         }
     }
 
@@ -89,6 +96,7 @@ impl Toast {
         Self {
             kind: ToastKind::Success,
             message: normalize_status_message(message),
+            remaining_ticks: DEFAULT_TOAST_TTL_TICKS,
         }
     }
 
@@ -97,7 +105,14 @@ impl Toast {
         Self {
             kind: ToastKind::Error,
             message: normalize_status_message(message),
+            remaining_ticks: DEFAULT_ERROR_TOAST_TTL_TICKS,
         }
+    }
+
+    /// Advances the toast TTL by one tick; returns `true` while still active.
+    pub const fn tick(&mut self) -> bool {
+        self.remaining_ticks = self.remaining_ticks.saturating_sub(1);
+        self.remaining_ticks > 0
     }
 }
 
