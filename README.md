@@ -78,22 +78,22 @@ All single-letter shortcuts are **case-insensitive** in normal mode and non-text
 
 | Section | Keys | Action |
 |---|---|---|
-| **Navigation** | `j`/`k`, `↑`/`↓` | Move selection up / down |
+| **Navigation** | `Enter` / `i` | View list / repo details |
+| | `j`/`k`, `↑`/`↓` | Move selection up / down |
+| | `Tab`, `h`/`l`, `←`/`→` | Switch focus (lists / repos) |
 | | `PgUp`/`Dn`, `^u`/`^d` | Jump one visible page |
-| | `Tab`, `h`/`l` | Switch focus (Lists / Repos) |
-| | `[` / `]` · `{` / `}` · `\|` | Resize sidebar · resize Details · reset layout |
-| | `Enter` / `i` | Open Details modal |
-| | `/` · `Esc` | Fuzzy filter · clear filter or selection |
-| **Mouse** | `Click` / `Wheel` | Focus & select rows, scroll panes/modals |
-| | `Shift`/`Opt` + Drag | Native terminal text selection |
-| **Star Lists** | `n` / `c` / `d` | Create / Edit / Delete list (Lists pane) |
-| | `Space` / `m` | Multi-select repos / Manage Lists modal |
-| **Sort & Order** | `s` / `v` | Sort Picker / Reverse order (staged) |
+| | `/` · `Esc` | Fuzzy filter · clear / close |
+| | `[` / `]` · `{` / `}` · `\|` | Resize: sidebar · details · reset |
+| **Star Lists** | `n` / `c` / `d` | Create / edit / delete list (lists pane) |
+| | `Space` / `m` | Multi-select repos / manage lists modal |
+| **Sort & Order** | `s` / `v` | Sort picker / reverse order (staged) |
 | | `Opt`/`Alt` + `↑`/`↓` | Move repo up / down (staged) |
-| | `z` / `p` | Reset order / Push order to GitHub |
-| **Utilities** | `a` / `t` | Switch Account / Theme Picker |
-| | `e` / `o` / `r` | Export / Open in browser / Sync |
-| | `?` / `q` | Help / Quit (`Ctrl+C` force-quits) |
+| | `z` / `p` | Reset order / push order to GitHub |
+| **Utilities** | `e` / `o` / `r` | Export / open in browser / sync |
+| | `a` / `t` | Switch account / theme picker |
+| | `?` / `q` | Help / quit (`Ctrl+C` force-quits) |
+| **Mouse** | `Click` · `Wheel` | Focus & select rows · scrolling |
+| | `Shift`/`Opt` + Drag | Native terminal text selection |
 
 ## How It Works
 
