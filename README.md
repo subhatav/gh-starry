@@ -46,7 +46,15 @@ gh-starry
 gh starry
 ```
 
-### Option 2: Build from Source
+### Option 2: Install from crates.io
+
+Requires Rust 1.88+ (2024 edition):
+
+```sh
+cargo install gh-starry --locked
+```
+
+### Option 3: Build from Source
 
 Requires Rust 1.88+ (2024 edition):
 
