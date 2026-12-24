@@ -40,7 +40,12 @@ impl LayoutHitMap {
     /// Computes all interactive screen rectangles for `area` and `state`.
     #[must_use]
     pub fn compute(area: Rect, state: &AppState) -> Self {
-        if area.width < MIN_TERMINAL_WIDTH || area.height < MIN_TERMINAL_HEIGHT {
+        let initial_sync_loading =
+            state.sync_status == crate::app::SyncStatus::Loading && !state.has_synced_once;
+        if area.width < MIN_TERMINAL_WIDTH
+            || area.height < MIN_TERMINAL_HEIGHT
+            || initial_sync_loading
+        {
             return Self {
                 too_small: true,
                 views_area: Rect::default(),
@@ -253,6 +258,31 @@ mod tests {
             assert_eq!(
                 hit_map.hit_test(content.x, content.y),
                 MouseTarget::ModalItem(0)
+            );
+        }
+    }
+
+    #[test]
+    fn help_modal_edges_stay_inside_modal_body_and_outside_is_backdrop() {
+        let mut state = AppState::new();
+        state.modal = ModalState::Help { scroll: 0 };
+        let hit_map = LayoutHitMap::compute(Rect::new(0, 0, 120, 40), &state);
+        assert!(hit_map.modal_area.is_some());
+        if let Some(modal) = hit_map.modal_area {
+            // Left and right inner edges must be ModalBody (never ModalBackdrop)
+            assert_eq!(hit_map.hit_test(modal.x, modal.y), MouseTarget::ModalBody);
+            assert_eq!(
+                hit_map.hit_test(modal.x + modal.width - 1, modal.y + modal.height - 1),
+                MouseTarget::ModalBody
+            );
+            // 1 column strictly outside left/right edges must be ModalBackdrop
+            assert_eq!(
+                hit_map.hit_test(modal.x.saturating_sub(1), modal.y),
+                MouseTarget::ModalBackdrop
+            );
+            assert_eq!(
+                hit_map.hit_test(modal.x + modal.width, modal.y),
+                MouseTarget::ModalBackdrop
             );
         }
     }

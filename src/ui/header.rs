@@ -109,7 +109,10 @@ fn format_status_line(
 pub fn render(frame: &mut Frame, area: Rect, state: &AppState, palette: &ThemePalette) {
     let mut left_spans = vec![
         Span::raw(" "),
-        Span::styled("*", palette.animation_accent_style()),
+        Span::styled(
+            shimmer_star(state.animation.tick),
+            palette.animation_accent_style(),
+        ),
         Span::styled(" gh-starry", palette.header_title()),
     ];
     let mut left_len = " * gh-starry".chars().count();
