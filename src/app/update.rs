@@ -19,6 +19,11 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
         }
         Action::Tick => {
             state.animation.advance();
+            if let Some(toast) = &mut state.toast
+                && !toast.tick()
+            {
+                state.toast = None;
+            }
             if state.has_active_operation()
                 || state.mutation_in_flight
                 || matches!(
@@ -256,14 +261,21 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
         Action::FilterConfirm => {
             state.filter_editing = false;
             state.clamp_selections();
-            state.animation.trigger_pulse("FILTERED", 10);
+            if !state.filter_query.trim().is_empty() {
+                state.toast = None;
+                state.animation.trigger_pulse("FILTERED", 10);
+            }
             Vec::new()
         }
         Action::ClearFilter => {
+            let had_filter = !state.filter_query.is_empty();
             state.filter_query.clear();
             state.filter_editing = false;
             state.clamp_selections();
-            state.animation.trigger_pulse("FILTER CLEARED", 10);
+            if had_filter {
+                state.toast = None;
+                state.animation.trigger_pulse("FILTER CLEARED", 10);
+            }
             Vec::new()
         }
         Action::ModalChar(ch) => {
@@ -820,7 +832,6 @@ fn handle_normal_action(state: &mut AppState, action: &Action) -> Vec<Effect> {
                 return Vec::new();
             }
             state.modal = ModalState::SortPicker { selected: 0 };
-            state.animation.trigger_pulse("SORT", 10);
             Vec::new()
         }
         Action::OpenThemePicker => {
@@ -829,39 +840,44 @@ fn handle_normal_action(state: &mut AppState, action: &Action) -> Vec<Effect> {
                 cursor_family: state.theme.family,
                 cursor_variant: state.theme.variant,
             };
-            state.animation.trigger_pulse("THEME", 10);
             Vec::new()
         }
         Action::ReverseOrder => {
             if block_if_syncing(state) {
                 return Vec::new();
             }
-            reverse_active_list_order(state);
-            state.animation.trigger_pulse("REORDERED", 10);
+            if reverse_active_list_order(state) {
+                state.animation.trigger_pulse("REORDERED", 10);
+            }
             Vec::new()
         }
         Action::MoveRepoDown => {
             if block_if_syncing(state) {
                 return Vec::new();
             }
-            move_selected_repo(state, true);
-            state.animation.trigger_pulse("MOVED", 10);
+            if move_selected_repo(state, true) {
+                state.toast = None;
+                state.animation.trigger_pulse("MOVED", 10);
+            }
             Vec::new()
         }
         Action::MoveRepoUp => {
             if block_if_syncing(state) {
                 return Vec::new();
             }
-            move_selected_repo(state, false);
-            state.animation.trigger_pulse("MOVED", 10);
+            if move_selected_repo(state, false) {
+                state.toast = None;
+                state.animation.trigger_pulse("MOVED", 10);
+            }
             Vec::new()
         }
         Action::ResetOrder => {
             if block_if_syncing(state) {
                 return Vec::new();
             }
-            reset_active_list_order(state);
-            state.animation.trigger_pulse("RESET", 10);
+            if reset_active_list_order(state) {
+                state.animation.trigger_pulse("RESET", 10);
+            }
             Vec::new()
         }
         Action::OpenPushConfirm => {
@@ -946,14 +962,14 @@ fn block_if_syncing(state: &mut AppState) -> bool {
     false
 }
 
-fn reverse_active_list_order(state: &mut AppState) {
+fn reverse_active_list_order(state: &mut AppState) -> bool {
     let Some(list) = state.active_user_list().cloned() else {
         state.toast = Some(Toast::info("Select a user Star List to reverse order"));
-        return;
+        return false;
     };
     let mut order = state.effective_list_order(&list).to_vec();
     if order.len() < 2 {
-        return;
+        return false;
     }
     order.reverse();
     set_staged_order(state, &list.id, &list.repo_ids, order);
@@ -976,19 +992,20 @@ fn reverse_active_list_order(state: &mut AppState) {
     }
     state.selected_repo = 0;
     state.toast = Some(Toast::info(next_order.status_message()));
+    true
 }
 
-fn move_selected_repo(state: &mut AppState, move_down: bool) {
+fn move_selected_repo(state: &mut AppState, move_down: bool) -> bool {
     if state.focus != PaneFocus::Repos {
-        return;
+        return false;
     }
     if !state.filter_query.trim().is_empty() {
         state.toast = Some(Toast::info("Clear filter (Esc) before manually reordering"));
-        return;
+        return false;
     }
     let Some(list) = state.active_user_list().cloned() else {
         state.toast = Some(Toast::info("Only user Star Lists can be reordered"));
-        return;
+        return false;
     };
     let mut order = state.effective_list_order(&list).to_vec();
     if let Some(new_idx) = swap_adjacent(&mut order, state.selected_repo, move_down) {
@@ -1001,19 +1018,23 @@ fn move_selected_repo(state: &mut AppState, move_down: bool) {
             state.list_orders.remove(&list.id);
         }
         state.selected_repo = new_idx;
+        return true;
     }
+    false
 }
 
-fn reset_active_list_order(state: &mut AppState) {
+fn reset_active_list_order(state: &mut AppState) -> bool {
     let Some(list) = state.active_user_list().cloned() else {
-        return;
+        return false;
     };
     let cleared_order = state.staged_orders.remove(&list.id).is_some();
     let cleared_state = state.list_orders.remove(&list.id).is_some();
     if cleared_order || cleared_state {
         state.clamp_selections();
         state.toast = Some(Toast::info(format!("Reset order for \"{}\"", list.name)));
+        return true;
     }
+    false
 }
 
 fn open_push_confirm_modal(state: &mut AppState) {
@@ -2117,5 +2138,97 @@ mod tests {
                 .as_ref()
                 .is_some_and(|t| t.message.contains("GruvBox Light"))
         );
+    }
+
+    #[test]
+    fn no_op_and_out_of_context_actions_never_emit_spurious_pulses() {
+        let mut state = AppState::new();
+        let _ = update(&mut state, Action::SyncSucceeded(sample_snapshot()));
+        state.selected_sidebar = 2; // User Star List "Rust TUI" with R1, R2
+
+        // 1. Out-of-context MoveRepoUp / MoveRepoDown while focused in Lists pane
+        state.focus = PaneFocus::Lists;
+        let _ = update(&mut state, Action::MoveRepoUp);
+        assert_eq!(state.animation.action_pulse_ticks, 0);
+        let _ = update(&mut state, Action::MoveRepoDown);
+        assert_eq!(state.animation.action_pulse_ticks, 0);
+
+        // 2. Boundary MoveRepoUp at index 0 -> no pulse
+        state.focus = PaneFocus::Repos;
+        state.selected_repo = 0;
+        let _ = update(&mut state, Action::MoveRepoUp);
+        assert_eq!(state.animation.action_pulse_ticks, 0);
+
+        // 3. Valid MoveRepoDown -> emits "MOVED"
+        let _ = update(&mut state, Action::MoveRepoDown);
+        assert!(state.animation.action_pulse_ticks > 0);
+        assert_eq!(state.animation.active_action_label, Some("MOVED"));
+
+        // 4. Boundary MoveRepoDown at last index -> no pulse
+        state.animation.action_pulse_ticks = 0;
+        state.animation.active_action_label = None;
+        let _ = update(&mut state, Action::MoveRepoDown);
+        assert_eq!(state.animation.action_pulse_ticks, 0);
+
+        // 5. ResetOrder on dirty list -> emits "RESET"; second ResetOrder -> no pulse
+        let _ = update(&mut state, Action::ResetOrder);
+        assert!(state.animation.action_pulse_ticks > 0);
+        assert_eq!(state.animation.active_action_label, Some("RESET"));
+        state.animation.action_pulse_ticks = 0;
+        let _ = update(&mut state, Action::ResetOrder);
+        assert_eq!(state.animation.action_pulse_ticks, 0);
+
+        // 6. ReverseOrder on All Stars -> no pulse
+        state.selected_sidebar = 0;
+        let _ = update(&mut state, Action::ReverseOrder);
+        assert_eq!(state.animation.action_pulse_ticks, 0);
+
+        // 7. Empty FilterConfirm & ClearFilter -> no pulse
+        let _ = update(&mut state, Action::FilterConfirm);
+        assert_eq!(state.animation.action_pulse_ticks, 0);
+        let _ = update(&mut state, Action::ClearFilter);
+        assert_eq!(state.animation.action_pulse_ticks, 0);
+
+        // 8. OpenThemePicker + cancel -> no pulse; confirm unchanged -> no pulse
+        let _ = update(&mut state, Action::OpenThemePicker);
+        assert_eq!(state.animation.action_pulse_ticks, 0);
+        let _ = update(&mut state, Action::ModalCancel);
+        assert_eq!(state.animation.action_pulse_ticks, 0);
+        let _ = update(&mut state, Action::OpenThemePicker);
+        let _ = update(&mut state, Action::ModalConfirm);
+        assert_eq!(state.animation.action_pulse_ticks, 0);
+
+        // 9. OpenSortPicker -> no pulse on open; confirm -> emits "SORT"
+        state.selected_sidebar = 2;
+        let _ = update(&mut state, Action::OpenSortPicker);
+        assert_eq!(state.animation.action_pulse_ticks, 0);
+        let _ = update(&mut state, Action::ModalConfirm);
+        assert!(state.animation.action_pulse_ticks > 0);
+        assert_eq!(state.animation.active_action_label, Some("SORT"));
+    }
+
+    #[test]
+    fn toast_auto_expires_on_tick_and_moved_pulse_clears_stale_toast() {
+        let mut state = AppState::new();
+        let _ = update(&mut state, Action::SyncSucceeded(sample_snapshot()));
+        state.selected_sidebar = 2; // User Star List "Rust TUI"
+        state.focus = PaneFocus::Repos;
+
+        // Pressing `v` sets a toast that expires after DEFAULT_TOAST_TTL_TICKS ticks
+        let _ = update(&mut state, Action::ReverseOrder);
+        assert!(state.toast.is_some());
+        for _ in 0..crate::app::state::DEFAULT_TOAST_TTL_TICKS {
+            let _ = update(&mut state, Action::Tick);
+        }
+        assert!(state.toast.is_none());
+        assert_eq!(state.animation.action_pulse_ticks, 0);
+
+        // A subsequent `MOVED` pulse clears any lingering toast so it is never shadowed
+        let _ = update(&mut state, Action::ReverseOrder);
+        assert!(state.toast.is_some());
+        let _ = update(&mut state, Action::MoveRepoDown);
+        assert!(state.toast.is_none());
+        assert!(state.animation.action_pulse_ticks > 0);
+        assert_eq!(state.animation.active_action_label, Some("MOVED"));
     }
 }

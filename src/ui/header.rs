@@ -101,10 +101,7 @@ fn format_status_line(
     Line::from(Span::styled(format!("{prefix} {clean}"), style))
 }
 
-/// Renders the redesigned 3-zone Alive Top Status Bar:
-/// - Left: shimmering star motif + `gh-starry` + optional `@username`
-/// - Center: live state pill (spinner/progress/action pulse/toast/badges) or subtle sweeping constellation wave
-/// - Right: responsively abbreviated GitHub API Rate Limit
+/// Renders the 3-zone top status bar (brand, transient/global status, rate limit).
 #[allow(clippy::too_many_lines)]
 pub fn render(frame: &mut Frame, area: Rect, state: &AppState, palette: &ThemePalette) {
     let mut left_spans = vec![
@@ -207,33 +204,7 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState, palette: &ThemePa
     } else if let SyncStatus::Error(msg) = &state.sync_status {
         format_status_line(StatusVisualKind::Error, &format!("Error: {msg}"), palette)
     } else {
-        let selected_count = state.selected_repo_ids.len();
-        let is_dirty = state.active_list_is_dirty();
-        let is_filtered = !state.filter_query.is_empty();
-        let mut spans = Vec::new();
-        if selected_count > 0 {
-            spans.push(Span::styled(
-                format!(" ● {selected_count} SELECTED "),
-                palette.selection_badge(),
-            ));
-        }
-        if is_dirty {
-            if !spans.is_empty() {
-                spans.push(Span::raw(" "));
-            }
-            spans.push(Span::styled(" ● UNSAVED ORDER ", palette.unsaved_badge()));
-        }
-        if is_filtered {
-            if !spans.is_empty() {
-                spans.push(Span::raw(" "));
-            }
-            spans.push(Span::styled(" ● FILTERED ", palette.selection_badge()));
-        }
-        if spans.is_empty() {
-            build_idle_ready_line(state.animation.tick, palette)
-        } else {
-            Line::from(spans)
-        }
+        build_idle_ready_line(state.animation.tick, palette)
     };
     frame.render_widget(
         Paragraph::new(center_line)
@@ -455,7 +426,7 @@ mod tests {
     }
 
     #[test]
-    fn header_renders_mode_badges_for_selection_and_unsaved_order() {
+    fn header_omits_duplicate_list_scoped_mode_badges_under_hybrid_ownership() {
         let mut state = AppState {
             viewer_login: Some("octocat".to_owned()),
             rate_limit: Some(sample_rl(4900, 5000)),
@@ -470,40 +441,43 @@ mod tests {
         });
         state.selected_sidebar = 2;
 
-        // Idle: no badges
-        let backend = TestBackend::new(100, 1);
-        let mut terminal = Terminal::new(backend).expect("test backend");
-        terminal
-            .draw(|f| render(f, f.area(), &state, &crate::ui::theme::palette(state.theme)))
-            .expect("draw idle");
-        let idle: String = terminal
-            .backend()
-            .buffer()
-            .content()
-            .iter()
-            .map(ratatui::buffer::Cell::symbol)
-            .collect();
-        assert!(!idle.contains("SELECTED"));
-        assert!(!idle.contains("UNSAVED ORDER"));
-
-        // Both Selection and Unsaved Order active
+        // Selection, Unsaved Order, and Filter all active: owned by repos pane border, not header
         state.selected_repo_ids.insert("R1".to_owned());
         state.selected_repo_ids.insert("R2".to_owned());
         state
             .staged_orders
             .insert("L1".to_owned(), vec!["R2".to_owned(), "R1".to_owned()]);
+        state.filter_query = "rust".to_owned();
+
+        let backend = TestBackend::new(100, 1);
+        let mut terminal = Terminal::new(backend).expect("test backend");
         terminal
             .draw(|f| render(f, f.area(), &state, &crate::ui::theme::palette(state.theme)))
-            .expect("draw both");
-        let both: String = terminal
+            .expect("draw hybrid idle");
+        let rendered: String = terminal
             .backend()
             .buffer()
             .content()
             .iter()
             .map(ratatui::buffer::Cell::symbol)
             .collect();
-        assert!(both.contains("● 2 SELECTED"));
-        assert!(both.contains("● UNSAVED ORDER"));
+        assert!(!rendered.contains("SELECTED"));
+        assert!(!rendered.contains("UNSAVED ORDER"));
+        assert!(!rendered.contains("FILTERED"));
+
+        // Global sync error still renders in top bar
+        state.sync_status = SyncStatus::Error("network timeout".to_owned());
+        terminal
+            .draw(|f| render(f, f.area(), &state, &crate::ui::theme::palette(state.theme)))
+            .expect("draw error");
+        let err_rendered: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(ratatui::buffer::Cell::symbol)
+            .collect();
+        assert!(err_rendered.contains("Error: network timeout"));
 
         // Narrow 80-col terminal renders without panic
         let narrow_backend = TestBackend::new(80, 1);
@@ -511,5 +485,47 @@ mod tests {
         narrow_term
             .draw(|f| render(f, f.area(), &state, &crate::ui::theme::palette(state.theme)))
             .expect("draw narrow");
+    }
+
+    #[test]
+    fn header_returns_to_idle_ready_after_toast_ttl_expires() {
+        let mut state = AppState {
+            viewer_login: Some("octocat".to_owned()),
+            rate_limit: Some(sample_rl(4900, 5000)),
+            toast: Some(Toast::info("Order: GitHub Order (reversed)")),
+            ..Default::default()
+        };
+        let backend = TestBackend::new(100, 1);
+        let mut terminal = Terminal::new(backend).expect("test backend");
+
+        terminal
+            .draw(|f| render(f, f.area(), &state, &crate::ui::theme::palette(state.theme)))
+            .expect("draw toast");
+        let with_toast: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(ratatui::buffer::Cell::symbol)
+            .collect();
+        assert!(with_toast.contains("Order: GitHub Order (reversed)"));
+
+        for _ in 0..crate::app::state::DEFAULT_TOAST_TTL_TICKS {
+            let _ = crate::app::update(&mut state, crate::app::Action::Tick);
+        }
+        assert!(state.toast.is_none());
+
+        terminal
+            .draw(|f| render(f, f.area(), &state, &crate::ui::theme::palette(state.theme)))
+            .expect("draw idle ready");
+        let idle: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(ratatui::buffer::Cell::symbol)
+            .collect();
+        assert!(idle.contains("Ready"));
+        assert!(!idle.contains("Order: GitHub Order (reversed)"));
     }
 }

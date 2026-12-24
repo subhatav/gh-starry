@@ -108,19 +108,19 @@ impl ListOrderState {
             Self::Sorted {
                 mode: SortMode::Name,
                 reversed: false,
-            } => Some("Name A→Z"),
+            } => Some("Name A -> Z"),
             Self::Sorted {
                 mode: SortMode::Name,
                 reversed: true,
-            } => Some("Name Z→A"),
+            } => Some("Name Z -> A"),
             Self::Sorted {
                 mode: SortMode::Language,
                 reversed: false,
-            } => Some("Lang A→Z"),
+            } => Some("Lang A -> Z"),
             Self::Sorted {
                 mode: SortMode::Language,
                 reversed: true,
-            } => Some("Lang Z→A"),
+            } => Some("Lang Z -> A"),
             Self::Sorted {
                 mode: SortMode::StarredAt,
                 reversed: false,
@@ -431,6 +431,38 @@ mod tests {
         assert_eq!(
             ListOrderState::Custom { reversed: true }.compact_badge(),
             Some("Custom ↑")
+        );
+        assert_eq!(
+            ListOrderState::Sorted {
+                mode: SortMode::Name,
+                reversed: false
+            }
+            .compact_badge(),
+            Some("Name A -> Z")
+        );
+        assert_eq!(
+            ListOrderState::Sorted {
+                mode: SortMode::Name,
+                reversed: true
+            }
+            .compact_badge(),
+            Some("Name Z -> A")
+        );
+        assert_eq!(
+            ListOrderState::Sorted {
+                mode: SortMode::Language,
+                reversed: false
+            }
+            .compact_badge(),
+            Some("Lang A -> Z")
+        );
+        assert_eq!(
+            ListOrderState::Sorted {
+                mode: SortMode::Language,
+                reversed: true
+            }
+            .compact_badge(),
+            Some("Lang Z -> A")
         );
     }
 

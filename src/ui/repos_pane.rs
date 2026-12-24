@@ -33,12 +33,12 @@ pub fn render(
     let is_dirty = state.active_list_is_dirty();
     if let Some(badge) = state.active_list_order_state().compact_badge() {
         if is_dirty {
-            bottom_badges.push(format!("{badge} *unsaved"));
+            bottom_badges.push(format!("{badge} *Unsaved"));
         } else {
             bottom_badges.push(badge.to_owned());
         }
     } else if is_dirty {
-        bottom_badges.push("*unsaved".to_owned());
+        bottom_badges.push("*Unsaved".to_owned());
     }
     if state.filter_editing {
         bottom_badges.push(format!("[/{}_]", state.filter_query));
@@ -46,7 +46,7 @@ pub fn render(
         bottom_badges.push(format!("[/{}]", state.filter_query));
     }
     if !state.selected_repo_ids.is_empty() {
-        bottom_badges.push(format!("[{} selected]", state.selected_repo_ids.len()));
+        bottom_badges.push(format!("[{} Selected]", state.selected_repo_ids.len()));
     }
 
     let visible_rows = usize::from(area.height.saturating_sub(3)).max(1);
@@ -340,9 +340,33 @@ mod tests {
         assert!(top.contains("[Rust TUI] (2)"));
         assert!(!top.contains("Stars"));
         assert!(!top.contains("[/repo]"));
-        assert!(!top.contains("selected"));
-        assert!(bottom.contains("Stars ↓ *unsaved"));
+        assert!(!top.contains("Selected"));
+        assert!(bottom.contains("Stars ↓ *Unsaved"));
         assert!(bottom.contains("[/repo]"));
-        assert!(bottom.contains("[1 selected]"));
+        assert!(bottom.contains("[1 Selected]"));
+
+        // Narrow terminal with spaced-arrow sort badge (`Name A -> Z *Unsaved`) renders cleanly
+        state.list_orders.insert(
+            "L1".to_owned(),
+            crate::domain::ListOrderState::Sorted {
+                mode: crate::domain::SortMode::Name,
+                reversed: false,
+            },
+        );
+        let narrow_backend = TestBackend::new(40, 10);
+        let mut narrow_term = Terminal::new(narrow_backend).expect("narrow backend");
+        narrow_term
+            .draw(|f| {
+                render(
+                    f,
+                    f.area(),
+                    &state,
+                    &state.visible_repos(),
+                    &crate::ui::theme::palette(state.theme),
+                );
+            })
+            .expect("draw narrow badges");
+        let narrow_bottom = row_text(&narrow_term, 9);
+        assert!(narrow_bottom.contains("Name A -> Z *Unsaved"));
     }
 }
