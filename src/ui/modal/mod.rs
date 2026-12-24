@@ -269,6 +269,147 @@ pub(super) fn compute_paragraph_modal_dims(
     compute_modal_rect(title, natural_w, wrapped_h, terminal_area)
 }
 
+/// Computes `(modal_outer_rect, modal_selectable_content_rect)` for the currently active modal
+/// using the exact same `compute_modal_rect` sizing rules as `modal::render`.
+///
+/// Returns `None` when `state.modal == ModalState::None`.
+#[must_use]
+#[allow(clippy::too_many_lines)]
+pub fn active_modal_geometry(area: Rect, state: &AppState) -> Option<(Rect, Option<Rect>)> {
+    match &state.modal {
+        ModalState::None => None,
+        ModalState::SortPicker { .. } => {
+            let title = " Sort Star List ";
+            let hints = [
+                ModalKeyHint::nav("j/k", "Nav"),
+                ModalKeyHint::primary("Enter", "Apply"),
+                ModalKeyHint::cancel("Esc", "Cancel"),
+            ];
+            let longest_item = SortMode::ALL
+                .iter()
+                .map(|m| m.label().chars().count().saturating_add(4))
+                .max()
+                .unwrap_or(20);
+            let hints_w: usize = hints
+                .iter()
+                .enumerate()
+                .map(|(i, h)| h.display_width().saturating_add(if i == 0 { 0 } else { 2 }))
+                .sum();
+            let content_w =
+                u16::try_from(longest_item.max(hints_w).saturating_add(2)).unwrap_or(u16::MAX);
+            let footer_h: u16 = 2;
+            let item_rows = u16::try_from(SortMode::ALL.len()).unwrap_or(u16::MAX);
+            let dims =
+                compute_modal_rect(title, content_w, item_rows.saturating_add(footer_h), area);
+            let content_rect = Rect::new(
+                dims.rect.x.saturating_add(2),
+                dims.rect.y.saturating_add(1),
+                dims.rect.width.saturating_sub(4),
+                dims.rect.height.saturating_sub(2).saturating_sub(footer_h),
+            );
+            Some((dims.rect, Some(content_rect)))
+        }
+        ModalState::ManageLists {
+            target_repo_ids,
+            entries,
+            ..
+        } => {
+            let title = format!(" Manage Lists ({} repo(s)) ", target_repo_ids.len());
+            if entries.is_empty() {
+                let dims = compute_modal_rect(&title, 60, 4, area);
+                return Some((dims.rect, None));
+            }
+            let hints = [
+                ModalKeyHint::nav("j/k", "Nav"),
+                ModalKeyHint::nav("Space", "Toggle"),
+                ModalKeyHint::primary("Enter", "Save"),
+                ModalKeyHint::cancel("Esc", "Cancel"),
+            ];
+            let longest_item = entries
+                .iter()
+                .map(|entry| entry.list_name.chars().count().saturating_add(6))
+                .max()
+                .unwrap_or(16);
+            let hints_w: usize = hints
+                .iter()
+                .enumerate()
+                .map(|(i, h)| h.display_width().saturating_add(if i == 0 { 0 } else { 2 }))
+                .sum();
+            let content_w =
+                u16::try_from(longest_item.max(hints_w).saturating_add(2)).unwrap_or(u16::MAX);
+            let footer_h: u16 = 2;
+            let item_rows = u16::try_from(entries.len()).unwrap_or(u16::MAX);
+            let dims =
+                compute_modal_rect(&title, content_w, item_rows.saturating_add(footer_h), area);
+            let content_rect = Rect::new(
+                dims.rect.x.saturating_add(2),
+                dims.rect.y.saturating_add(1),
+                dims.rect.width.saturating_sub(4),
+                dims.rect.height.saturating_sub(2).saturating_sub(footer_h),
+            );
+            Some((dims.rect, Some(content_rect)))
+        }
+        ModalState::ThemePicker { .. } => {
+            let title = " Theme Picker ";
+            let item_rows = u16::try_from(crate::domain::ThemeFamily::ALL.len()).unwrap_or(8);
+            // 2 header lines ("Active preview: ..." + blank) + theme rows + 2 footer lines
+            let content_h = item_rows.saturating_add(4);
+            let dims = compute_modal_rect(title, 52, content_h, area);
+            let content_rect = Rect::new(
+                dims.rect.x.saturating_add(2),
+                dims.rect.y.saturating_add(3),
+                dims.rect.width.saturating_sub(4),
+                item_rows.min(dims.rect.height.saturating_sub(5)),
+            );
+            Some((dims.rect, Some(content_rect)))
+        }
+        ModalState::Help { .. } => {
+            let palette = crate::ui::theme::palette(state.theme);
+            let mut lines = help::build_help_lines(&palette);
+            lines.push(Line::from(""));
+            lines.push(Line::from(""));
+            let dims = compute_paragraph_modal_dims(" Help — Keybindings ", &lines, area);
+            Some((dims.rect, None))
+        }
+        ModalState::RepoDetail { .. } => {
+            let dims = compute_modal_rect(" Repository Details ", 84, 24, area);
+            Some((dims.rect, None))
+        }
+        ModalState::ListDetail { .. } => {
+            let dims = compute_modal_rect(" List Details ", 80, 22, area);
+            Some((dims.rect, None))
+        }
+        ModalState::ListForm { .. } => {
+            let dims = compute_modal_rect(" Star List ", 62, 12, area);
+            Some((dims.rect, None))
+        }
+        ModalState::Export { .. } => {
+            let dims = compute_modal_rect(" Export ", 62, 11, area);
+            Some((dims.rect, None))
+        }
+        ModalState::AccountAuth { .. } => {
+            let dims = compute_modal_rect(" GitHub Authentication ", 66, 12, area);
+            Some((dims.rect, None))
+        }
+        ModalState::ConfirmDeleteList { .. } => {
+            let dims = compute_modal_rect(" Confirm Delete ", 60, 8, area);
+            Some((dims.rect, None))
+        }
+        ModalState::ConfirmPush { .. } => {
+            let dims = compute_modal_rect(" Confirm Push ", 66, 14, area);
+            Some((dims.rect, None))
+        }
+        ModalState::PushInProgress(_) => {
+            let dims = compute_modal_rect(" Pushing Order ", 62, 9, area);
+            Some((dims.rect, None))
+        }
+        ModalState::ConfirmQuit { .. } => {
+            let dims = compute_modal_rect(" Confirm Quit ", 60, 9, area);
+            Some((dims.rect, None))
+        }
+    }
+}
+
 /// Renders the active modal overlay centered over the TUI, if any.
 pub fn render(frame: &mut Frame, state: &AppState, palette: &ThemePalette) {
     match &state.modal {
@@ -763,10 +904,12 @@ fn render_confirm_quit(
             palette.loading_style(),
         )));
     }
-    lines.push(Line::from(Span::styled(
-        "Quitting now will discard unpushed reorders or stop active operations.",
-        palette.muted(),
-    )));
+    let subtitle = match (dirty_count > 0, active_sync || active_push) {
+        (true, true) => "Quitting discards changes and stops ops.",
+        (true, false) => "Quitting now will discard unsaved changes.",
+        (false, _) => "Quitting now will stop active operations.",
+    };
+    lines.push(Line::from(Span::styled(subtitle, palette.muted())));
     let hints = [
         ModalKeyHint::destructive("Enter/y/q", "Quit"),
         ModalKeyHint::cancel("Esc/n", "Stay"),

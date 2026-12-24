@@ -1,5 +1,6 @@
 pub mod detail_pane;
 pub mod header;
+pub mod hit_map;
 pub mod lists_pane;
 pub mod modal;
 pub mod repos_pane;

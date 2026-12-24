@@ -5,7 +5,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use crossterm::event::{self, Event};
+use crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event};
 use crossterm::execute;
 use crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
@@ -26,7 +26,8 @@ impl TerminalGuard {
     fn enter() -> Result<Self> {
         enable_raw_mode().context("failed to enable terminal raw mode")?;
         let mut stdout = io::stdout();
-        execute!(stdout, EnterAlternateScreen).context("failed to enter alternate screen")?;
+        execute!(stdout, EnterAlternateScreen, EnableMouseCapture)
+            .context("failed to enter alternate screen and enable mouse capture")?;
         let backend = CrosstermBackend::new(stdout);
         let terminal = Terminal::new(backend).context("failed to initialize ratatui terminal")?;
         Ok(Self { terminal })
@@ -36,7 +37,11 @@ impl TerminalGuard {
 impl Drop for TerminalGuard {
     fn drop(&mut self) {
         let _ = disable_raw_mode();
-        let _ = execute!(self.terminal.backend_mut(), LeaveAlternateScreen);
+        let _ = execute!(
+            self.terminal.backend_mut(),
+            DisableMouseCapture,
+            LeaveAlternateScreen
+        );
         let _ = self.terminal.show_cursor();
     }
 }
@@ -45,7 +50,7 @@ fn install_panic_hook() {
     let original_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |panic_info| {
         let _ = disable_raw_mode();
-        let _ = execute!(io::stdout(), LeaveAlternateScreen);
+        let _ = execute!(io::stdout(), DisableMouseCapture, LeaveAlternateScreen);
         original_hook(panic_info);
     }));
 }
@@ -248,6 +253,7 @@ fn open_url_in_browser(url: &str) -> Result<(), String> {
 }
 
 #[tokio::main]
+#[allow(clippy::too_many_lines)]
 async fn main() -> Result<()> {
     let mut client = resolve_token()
         .ok()
@@ -328,6 +334,18 @@ async fn main() -> Result<()> {
             match event::read().context("failed to read terminal event")? {
                 Event::Key(key) => {
                     if let Some(action) = input::map_key_to_action(key, &state) {
+                        let effects = update(&mut state, action);
+                        dispatch_effects(effects, client.as_ref(), &tx);
+                    }
+                }
+                Event::Mouse(mouse) => {
+                    let area = ratatui::layout::Rect::new(
+                        0,
+                        0,
+                        state.terminal_width,
+                        state.terminal_height,
+                    );
+                    if let Some(action) = input::map_mouse_to_action(mouse, area, &state) {
                         let effects = update(&mut state, action);
                         dispatch_effects(effects, client.as_ref(), &tx);
                     }
