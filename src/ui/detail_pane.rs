@@ -1,7 +1,7 @@
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::Paragraph;
+use ratatui::widgets::{Paragraph, Wrap};
 
 use crate::app::{AppState, PaneFocus, SidebarEntry};
 use crate::domain::Repository;
@@ -256,15 +256,13 @@ pub fn truncate_single_line(text: &str, max_chars: usize) -> String {
     out
 }
 
-/// Renders the bottom detail pane (selected repository single-line truncated description + memberships)
-/// and the contextual keybinding footer (status and rate limit live in the Top Header Bar).
+/// Renders the bottom detail pane (selected repository Star List memberships + full wrapped
+/// description filling the dynamic pane height) and the contextual keybinding footer.
 pub fn render(frame: &mut Frame, area: Rect, state: &AppState, selected_repo: Option<&Repository>) {
     let chunks = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Length(5), Constraint::Length(1)])
+        .constraints([Constraint::Min(0), Constraint::Length(1)])
         .split(area);
-
-    let inner_width = usize::from(chunks[0].width.saturating_sub(2));
 
     let (title, lines) = if let Some(repo) = selected_repo {
         let raw_desc = repo
@@ -272,7 +270,6 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState, selected_repo: Op
             .as_deref()
             .filter(|s| !s.is_empty())
             .unwrap_or("No description.");
-        let desc = truncate_single_line(raw_desc, inner_width);
         let list_names = state.list_names_for_repo(repo);
         let memberships = if list_names.is_empty() {
             "Uncategorized".to_owned()
@@ -283,20 +280,12 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState, selected_repo: Op
                 .collect::<Vec<_>>()
                 .join(" ")
         };
-        let meta_line = if repo.topics.is_empty() {
-            format!("Lists: {memberships}")
-        } else {
-            format!(
-                "Lists: {memberships}  |  Topics: {}",
-                repo.topics.join(", ")
-            )
-        };
-        let truncated_meta = truncate_single_line(&meta_line, inner_width);
+        let lists_line = format!("Lists: {memberships}");
         (
             format!(" {} ", repo.name_with_owner),
             vec![
-                Line::from(Span::styled(truncated_meta, theme::muted())),
-                Line::from(desc),
+                Line::from(Span::styled(lists_line, theme::muted())),
+                Line::from(raw_desc),
             ],
         )
     } else {
@@ -309,7 +298,9 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState, selected_repo: Op
         )
     };
 
-    let detail = Paragraph::new(lines).block(theme::rounded_block(&title, false));
+    let detail = Paragraph::new(lines).wrap(Wrap { trim: true }).block(
+        theme::rounded_block(&title, false).padding(ratatui::widgets::Padding::horizontal(1)),
+    );
     frame.render_widget(detail, chunks[0]);
 
     let ribbon_ctx = RibbonContext::from_state(state);
@@ -349,7 +340,7 @@ mod tests {
             list_ids: Vec::new(),
         });
 
-        let backend = TestBackend::new(70, 6);
+        let backend = TestBackend::new(70, 9);
         let mut terminal = Terminal::new(backend).expect("test backend");
         terminal
             .draw(|f| render(f, f.area(), &state, state.selected_repository()))
@@ -363,8 +354,9 @@ mod tests {
             .collect();
 
         assert!(text.contains("owner/long-desc-repo"));
-        assert!(text.contains("..."));
-        assert!(!text.contains("multiple lines"));
+        assert!(text.contains("Lists: Uncategorized"));
+        assert!(text.contains("multiple lines"));
+        assert!(!text.contains("Topics:"));
         assert!(!text.contains("Rate Limit"));
         assert!(!text.contains("4999/5000"));
     }

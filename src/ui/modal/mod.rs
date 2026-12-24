@@ -2,7 +2,6 @@ mod details;
 mod forms;
 mod help;
 
-pub use details::compute_detail_modal_rect;
 use details::{render_list_detail, render_repo_detail};
 use forms::{render_account_auth, render_export, render_list_form_modal, render_manage_lists};
 use help::render_help_modal;
@@ -214,12 +213,74 @@ pub fn render(frame: &mut Frame, state: &AppState) {
             *dirty_warning,
             error.as_deref(),
         ),
-        ModalState::RepoDetail {
-            scroll,
-            width_pct,
-            height_pct,
-        } => render_repo_detail(frame, state, *scroll, *width_pct, *height_pct),
+        ModalState::RepoDetail { scroll } => render_repo_detail(frame, state, *scroll),
         ModalState::Help { scroll } => render_help_modal(frame, *scroll),
+    }
+}
+
+/// Renders a centered, content-fitted modal with rounded borders, safe terminal clamping,
+/// optional vertical scrolling with a right-aligned scroll indicator, and an optional pinned footer.
+pub(super) fn render_scrollable_modal(
+    frame: &mut Frame,
+    title: &str,
+    lines: Vec<Line<'_>>,
+    scroll: u16,
+    footer: Option<Line<'_>>,
+    border_style: ratatui::style::Style,
+) {
+    let mut probe_lines = lines.clone();
+    if let Some(ref footer_line) = footer {
+        probe_lines.push(footer_line.clone());
+    }
+    let dims = compute_paragraph_modal_dims(title, &probe_lines, frame.area());
+
+    let reserved_footer = u16::from(footer.is_some());
+    let body_height = dims.inner_height.saturating_sub(reserved_footer).max(1);
+    let total_rows = lines_wrapped_height(&lines, dims.inner_width);
+    let max_scroll = total_rows.saturating_sub(body_height);
+    let clamped_scroll = scroll.min(max_scroll);
+
+    let mut block = Block::default()
+        .title(title)
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(border_style);
+
+    if max_scroll > 0 {
+        let up = if clamped_scroll > 0 { "↑" } else { " " };
+        let down = if clamped_scroll < max_scroll {
+            "↓"
+        } else {
+            " "
+        };
+        let scroll_cue = format!(
+            " {up}{down} {}/{} ",
+            clamped_scroll.saturating_add(1),
+            max_scroll.saturating_add(1),
+        );
+        block =
+            block.title_top(Line::from(Span::styled(scroll_cue, theme::muted())).right_aligned());
+    }
+
+    frame.render_widget(Clear, dims.rect);
+    let inner = block.inner(dims.rect);
+    frame.render_widget(block, dims.rect);
+
+    if let Some(footer_line) = footer {
+        let chunks = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([Constraint::Min(1), Constraint::Length(1)])
+            .split(inner);
+        let body = Paragraph::new(lines)
+            .wrap(Wrap { trim: true })
+            .scroll((clamped_scroll, 0));
+        frame.render_widget(body, chunks[0]);
+        frame.render_widget(Paragraph::new(footer_line), chunks[1]);
+    } else {
+        let body = Paragraph::new(lines)
+            .wrap(Wrap { trim: true })
+            .scroll((clamped_scroll, 0));
+        frame.render_widget(body, inner);
     }
 }
 
@@ -229,16 +290,7 @@ pub(super) fn render_paragraph_modal(
     lines: Vec<Line<'_>>,
     border_style: ratatui::style::Style,
 ) {
-    let dims = compute_paragraph_modal_dims(title, &lines, frame.area());
-    frame.render_widget(Clear, dims.rect);
-    let widget = Paragraph::new(lines).wrap(Wrap { trim: true }).block(
-        Block::default()
-            .title(title)
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .border_style(border_style),
-    );
-    frame.render_widget(widget, dims.rect);
+    render_scrollable_modal(frame, title, lines, 0, None, border_style);
 }
 
 fn render_confirm_delete(frame: &mut Frame, list_name: &str, repo_count: usize) {
@@ -486,11 +538,7 @@ mod tests {
             starred_at: "2026-12-20T00:00:00Z".to_owned(),
             list_ids: vec!["L1".to_owned()],
         });
-        state.modal = ModalState::RepoDetail {
-            scroll: 0,
-            width_pct: crate::app::state::DEFAULT_REPO_DETAIL_WIDTH_PCT,
-            height_pct: None,
-        };
+        state.modal = ModalState::RepoDetail { scroll: 0 };
 
         let backend = TestBackend::new(90, 26);
         let mut terminal = Terminal::new(backend).expect("test backend");
@@ -501,30 +549,37 @@ mod tests {
         assert!(text.contains("ratatui/ratatui"));
         assert!(text.contains("12345"));
         assert!(text.contains("Rust"));
-        assert!(!text.contains("#tui"));
-        assert!(!text.contains("#terminal"));
+        assert!(text.contains("Topics:"));
+        assert!(text.contains("tui"));
+        assert!(text.contains("terminal"));
         assert!(text.contains("https://github.com/ratatui/ratatui"));
-        assert!(text.contains("[-/+]"));
-        assert!(text.contains("[ / ]"));
+        assert!(!text.contains("[-/+]"));
     }
 
     #[test]
-    fn repo_detail_modal_clamps_safely_on_tiny_and_large_terminals() {
-        let tiny = Rect::new(0, 0, 40, 12);
-        let rect_tiny = compute_detail_modal_rect(tiny, 58, None, 8);
-        assert!(rect_tiny.width <= tiny.width);
-        assert!(rect_tiny.height <= tiny.height);
-        assert!(rect_tiny.x + rect_tiny.width <= tiny.width);
-        assert!(rect_tiny.y + rect_tiny.height <= tiny.height);
+    fn repo_detail_modal_omits_topics_when_empty() {
+        let mut state = AppState::new();
+        state.repos.push(Repository {
+            id: "R1".to_owned(),
+            name_with_owner: "owner/no-topics".to_owned(),
+            description: Some("A repo without topics.".to_owned()),
+            url: "https://github.com/owner/no-topics".to_owned(),
+            stargazer_count: 5,
+            primary_language: None,
+            topics: Vec::new(),
+            updated_at: "2026-12-21T00:00:00Z".to_owned(),
+            starred_at: "2026-12-20T00:00:00Z".to_owned(),
+            list_ids: Vec::new(),
+        });
+        state.modal = ModalState::RepoDetail { scroll: 0 };
 
-        let large = Rect::new(0, 0, 200, 60);
-        let rect_default = compute_detail_modal_rect(large, 58, None, 8);
-        assert_eq!(rect_default.width, 116); // 58% of 200
-        assert_eq!(rect_default.height, 11); // 8 + 3 content-fit
+        let backend = TestBackend::new(90, 26);
+        let mut terminal = Terminal::new(backend).expect("test backend");
+        terminal.draw(|f| render(f, &state)).expect("draw");
+        let text = buffer_text(&terminal);
 
-        let rect_max = compute_detail_modal_rect(large, 150, Some(150), 8);
-        assert!(rect_max.width <= large.width);
-        assert!(rect_max.height <= large.height);
+        assert!(text.contains("owner/no-topics"));
+        assert!(!text.contains("Topics:"));
     }
 
     #[test]
@@ -656,6 +711,9 @@ mod tests {
         );
 
         assert!(full_text.contains("Shrink / widen sidebar split"));
+        assert!(full_text.contains("Shrink / grow bottom Details pane"));
+        assert!(full_text.contains("Reset layout"));
+        assert!(full_text.contains("Reset order"));
         assert!(!full_text.contains("left sidebar"));
 
         let mut state = AppState::new();
@@ -665,7 +723,7 @@ mod tests {
             let mut terminal = Terminal::new(backend).expect("test backend");
             terminal.draw(|f| render(f, &state)).expect("draw");
             let text = buffer_text(&terminal);
-            assert!(text.contains("Help ("));
+            assert!(text.contains(" Help "));
             assert!(!text.contains("gh-starry"));
         }
     }
@@ -731,12 +789,31 @@ mod tests {
     }
 
     #[test]
-    fn repo_detail_modal_clamps_gracefully_on_tiny_terminals() {
-        for (w, h) in [(10, 6), (20, 8), (40, 12), (120, 40)] {
-            let area = Rect::new(0, 0, w, h);
-            let rect = compute_detail_modal_rect(area, 95, Some(95), 40);
-            assert!(rect.x + rect.width <= area.width);
-            assert!(rect.y + rect.height <= area.height);
+    fn scrollable_modals_clamp_gracefully_on_tiny_terminals() {
+        let mut state = AppState::new();
+        state.repos.push(Repository {
+            id: "R1".to_owned(),
+            name_with_owner: "owner/compact-test".to_owned(),
+            description: Some("A long description for compact terminal testing.".to_owned()),
+            url: "https://github.com/owner/compact-test".to_owned(),
+            stargazer_count: 1,
+            primary_language: Some("Rust".to_owned()),
+            topics: vec!["tui".to_owned()],
+            updated_at: "2026-12-21T00:00:00Z".to_owned(),
+            starred_at: "2026-12-20T00:00:00Z".to_owned(),
+            list_ids: Vec::new(),
+        });
+        for modal in [
+            ModalState::RepoDetail { scroll: 5 },
+            ModalState::ListDetail { scroll: 5 },
+            ModalState::Help { scroll: 5 },
+            ModalState::ConfirmQuit { dirty_count: 1 },
+        ] {
+            state.modal = modal;
+            for (w, h) in [(10, 6), (20, 8), (40, 12), (120, 40)] {
+                let mut terminal = Terminal::new(TestBackend::new(w, h)).expect("test backend");
+                terminal.draw(|f| render(f, &state)).expect("draw");
+            }
         }
     }
 }

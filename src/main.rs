@@ -258,7 +258,8 @@ async fn main() -> Result<()> {
 
     let mut state = AppState::new();
     if let Ok(size) = guard.terminal.size() {
-        let (lists_page_size, repos_page_size) = ui::compute_pane_page_sizes(size.height);
+        let (lists_page_size, repos_page_size) =
+            ui::compute_pane_page_sizes(size.height, state.detail_pane_height);
         let _ = update(
             &mut state,
             Action::ViewportResized {
@@ -324,7 +325,8 @@ async fn main() -> Result<()> {
                     }
                 }
                 Event::Resize(cols, rows) => {
-                    let (lists_page_size, repos_page_size) = ui::compute_pane_page_sizes(rows);
+                    let (lists_page_size, repos_page_size) =
+                        ui::compute_pane_page_sizes(rows, state.detail_pane_height);
                     let effects = update(
                         &mut state,
                         Action::ViewportResized {

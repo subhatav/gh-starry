@@ -372,58 +372,6 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
             Vec::new()
         }
         Action::ModalConfirm => handle_modal_confirm(state),
-        Action::ResizeModalWiden => {
-            if let ModalState::RepoDetail { width_pct, .. } = &mut state.modal {
-                *width_pct = width_pct
-                    .saturating_add(crate::app::state::REPO_DETAIL_RESIZE_STEP_PCT)
-                    .min(crate::app::state::MAX_REPO_DETAIL_WIDTH_PCT);
-            }
-            Vec::new()
-        }
-        Action::ResizeModalNarrow => {
-            if let ModalState::RepoDetail { width_pct, .. } = &mut state.modal {
-                *width_pct = width_pct
-                    .saturating_sub(crate::app::state::REPO_DETAIL_RESIZE_STEP_PCT)
-                    .max(crate::app::state::MIN_REPO_DETAIL_WIDTH_PCT);
-            }
-            Vec::new()
-        }
-        Action::ResizeModalGrowHeight => {
-            if let ModalState::RepoDetail { height_pct, .. } = &mut state.modal {
-                let current =
-                    height_pct.unwrap_or(crate::app::state::DEFAULT_REPO_DETAIL_HEIGHT_PCT);
-                *height_pct = Some(
-                    current
-                        .saturating_add(crate::app::state::REPO_DETAIL_RESIZE_STEP_PCT)
-                        .min(crate::app::state::MAX_REPO_DETAIL_HEIGHT_PCT),
-                );
-            }
-            Vec::new()
-        }
-        Action::ResizeModalShrinkHeight => {
-            if let ModalState::RepoDetail { height_pct, .. } = &mut state.modal {
-                let current =
-                    height_pct.unwrap_or(crate::app::state::DEFAULT_REPO_DETAIL_HEIGHT_PCT);
-                *height_pct = Some(
-                    current
-                        .saturating_sub(crate::app::state::REPO_DETAIL_RESIZE_STEP_PCT)
-                        .max(crate::app::state::MIN_REPO_DETAIL_HEIGHT_PCT),
-                );
-            }
-            Vec::new()
-        }
-        Action::ResizeModalReset => {
-            if let ModalState::RepoDetail {
-                width_pct,
-                height_pct,
-                ..
-            } = &mut state.modal
-            {
-                *width_pct = crate::app::state::DEFAULT_REPO_DETAIL_WIDTH_PCT;
-                *height_pct = None;
-            }
-            Vec::new()
-        }
         other => {
             if state.modal != ModalState::None {
                 return Vec::new();
@@ -549,6 +497,43 @@ fn handle_normal_action(state: &mut AppState, action: &Action) -> Vec<Effect> {
                 .clamp(min_pct, max_pct);
             Vec::new()
         }
+        Action::ResizeDetailPaneShrink => {
+            let current = crate::ui::compute_detail_pane_height(
+                state.terminal_height,
+                state.detail_pane_height,
+            );
+            let next = current.saturating_sub(crate::app::state::DETAIL_PANE_RESIZE_STEP);
+            state.detail_pane_height =
+                crate::ui::compute_detail_pane_height(state.terminal_height, next);
+            let (lists_ps, repos_ps) =
+                crate::ui::compute_pane_page_sizes(state.terminal_height, state.detail_pane_height);
+            state.lists_page_size = lists_ps;
+            state.repos_page_size = repos_ps;
+            Vec::new()
+        }
+        Action::ResizeDetailPaneGrow => {
+            let current = crate::ui::compute_detail_pane_height(
+                state.terminal_height,
+                state.detail_pane_height,
+            );
+            let next = current.saturating_add(crate::app::state::DETAIL_PANE_RESIZE_STEP);
+            state.detail_pane_height =
+                crate::ui::compute_detail_pane_height(state.terminal_height, next);
+            let (lists_ps, repos_ps) =
+                crate::ui::compute_pane_page_sizes(state.terminal_height, state.detail_pane_height);
+            state.lists_page_size = lists_ps;
+            state.repos_page_size = repos_ps;
+            Vec::new()
+        }
+        Action::ResetPaneSizes => {
+            state.sidebar_width_pct = crate::app::state::DEFAULT_SIDEBAR_PCT;
+            state.detail_pane_height = crate::app::state::DEFAULT_DETAIL_PANE_HEIGHT;
+            let (lists_ps, repos_ps) =
+                crate::ui::compute_pane_page_sizes(state.terminal_height, state.detail_pane_height);
+            state.lists_page_size = lists_ps;
+            state.repos_page_size = repos_ps;
+            Vec::new()
+        }
         Action::OpenListDetail => {
             if !state.sidebar_entries().is_empty() {
                 state.modal = ModalState::ListDetail { scroll: 0 };
@@ -557,11 +542,7 @@ fn handle_normal_action(state: &mut AppState, action: &Action) -> Vec<Effect> {
         }
         Action::OpenRepoDetail => {
             if state.selected_repository().is_some() {
-                state.modal = ModalState::RepoDetail {
-                    scroll: 0,
-                    width_pct: crate::app::state::DEFAULT_REPO_DETAIL_WIDTH_PCT,
-                    height_pct: None,
-                };
+                state.modal = ModalState::RepoDetail { scroll: 0 };
             }
             Vec::new()
         }
@@ -1408,18 +1389,22 @@ mod tests {
             crate::app::state::DEFAULT_SIDEBAR_PCT
         );
 
+        let (min_pct, max_pct) = crate::ui::effective_sidebar_pct_bounds(state.terminal_width);
         let _ = update(&mut state, Action::ResizeSidebarShrink);
-        assert_eq!(state.sidebar_width_pct, 28);
+        assert_eq!(
+            state.sidebar_width_pct,
+            (crate::app::state::DEFAULT_SIDEBAR_PCT - crate::app::state::SIDEBAR_RESIZE_STEP)
+                .max(min_pct)
+        );
 
         for _ in 0..20 {
             let _ = update(&mut state, Action::ResizeSidebarShrink);
         }
-        assert_eq!(state.sidebar_width_pct, crate::app::state::MIN_SIDEBAR_PCT);
+        assert_eq!(state.sidebar_width_pct, min_pct);
 
         for _ in 0..30 {
             let _ = update(&mut state, Action::ResizeSidebarGrow);
         }
-        let (_, max_pct) = crate::ui::effective_sidebar_pct_bounds(state.terminal_width);
         assert_eq!(state.sidebar_width_pct, max_pct);
 
         // First shrink keypress immediately reduces visual width (no dead overshoot)
@@ -1431,77 +1416,50 @@ mod tests {
     }
 
     #[test]
-    fn repo_detail_modal_independent_resize_clamps_and_resets() {
+    fn detail_pane_resize_clamps_and_reset_pane_sizes_restores_both() {
         let mut state = AppState::new();
-        let _ = update(&mut state, Action::SyncSucceeded(sample_snapshot()));
-        let _ = update(&mut state, Action::OpenRepoDetail);
-
+        state.terminal_width = 120;
+        state.terminal_height = 30;
         assert_eq!(
-            state.modal,
-            ModalState::RepoDetail {
-                scroll: 0,
-                width_pct: crate::app::state::DEFAULT_REPO_DETAIL_WIDTH_PCT,
-                height_pct: None,
-            }
+            state.detail_pane_height,
+            crate::app::state::DEFAULT_DETAIL_PANE_HEIGHT
         );
 
-        let _ = update(&mut state, Action::ResizeModalWiden);
+        let _ = update(&mut state, Action::ResizeDetailPaneGrow);
         assert_eq!(
-            state.modal,
-            ModalState::RepoDetail {
-                scroll: 0,
-                width_pct: 63,
-                height_pct: None,
-            }
+            state.detail_pane_height,
+            crate::app::state::DEFAULT_DETAIL_PANE_HEIGHT + 1
         );
 
-        for _ in 0..20 {
-            let _ = update(&mut state, Action::ResizeModalWiden);
-            let _ = update(&mut state, Action::ResizeModalGrowHeight);
+        for _ in 0..30 {
+            let _ = update(&mut state, Action::ResizeDetailPaneGrow);
+        }
+        let max_h = crate::ui::compute_detail_pane_height(state.terminal_height, u16::MAX);
+        assert_eq!(state.detail_pane_height, max_h);
+
+        let _ = update(&mut state, Action::ResizeSidebarGrow);
+        assert_ne!(
+            state.sidebar_width_pct,
+            crate::app::state::DEFAULT_SIDEBAR_PCT
+        );
+
+        // ResetPaneSizes (|) restores BOTH sidebar_width_pct and detail_pane_height
+        let _ = update(&mut state, Action::ResetPaneSizes);
+        assert_eq!(
+            state.sidebar_width_pct,
+            crate::app::state::DEFAULT_SIDEBAR_PCT
+        );
+        assert_eq!(
+            state.detail_pane_height,
+            crate::app::state::DEFAULT_DETAIL_PANE_HEIGHT
+        );
+
+        for _ in 0..10 {
+            let _ = update(&mut state, Action::ResizeDetailPaneShrink);
         }
         assert_eq!(
-            state.modal,
-            ModalState::RepoDetail {
-                scroll: 0,
-                width_pct: crate::app::state::MAX_REPO_DETAIL_WIDTH_PCT,
-                height_pct: Some(crate::app::state::MAX_REPO_DETAIL_HEIGHT_PCT),
-            }
-        );
-
-        // Reset restores compact default (58% width, content-fit height)
-        let _ = update(&mut state, Action::ResizeModalReset);
-        assert_eq!(
-            state.modal,
-            ModalState::RepoDetail {
-                scroll: 0,
-                width_pct: crate::app::state::DEFAULT_REPO_DETAIL_WIDTH_PCT,
-                height_pct: None,
-            }
-        );
-
-        for _ in 0..20 {
-            let _ = update(&mut state, Action::ResizeModalNarrow);
-            let _ = update(&mut state, Action::ResizeModalShrinkHeight);
-        }
-        assert_eq!(
-            state.modal,
-            ModalState::RepoDetail {
-                scroll: 0,
-                width_pct: crate::app::state::MIN_REPO_DETAIL_WIDTH_PCT,
-                height_pct: Some(crate::app::state::MIN_REPO_DETAIL_HEIGHT_PCT),
-            }
-        );
-
-        // Close and reopen resets to compact default
-        let _ = update(&mut state, Action::ModalCancel);
-        let _ = update(&mut state, Action::OpenRepoDetail);
-        assert_eq!(
-            state.modal,
-            ModalState::RepoDetail {
-                scroll: 0,
-                width_pct: crate::app::state::DEFAULT_REPO_DETAIL_WIDTH_PCT,
-                height_pct: None,
-            }
+            state.detail_pane_height,
+            crate::app::state::MIN_DETAIL_PANE_HEIGHT
         );
     }
 
@@ -1531,45 +1489,17 @@ mod tests {
 
         let _ = update(&mut state, Action::SyncSucceeded(sample_snapshot()));
         let _ = update(&mut state, Action::OpenRepoDetail);
-        assert_eq!(
-            state.modal,
-            ModalState::RepoDetail {
-                scroll: 0,
-                width_pct: crate::app::state::DEFAULT_REPO_DETAIL_WIDTH_PCT,
-                height_pct: None,
-            }
-        );
+        assert_eq!(state.modal, ModalState::RepoDetail { scroll: 0 });
 
         let _ = update(&mut state, Action::ModalMoveUp);
-        assert_eq!(
-            state.modal,
-            ModalState::RepoDetail {
-                scroll: 0,
-                width_pct: crate::app::state::DEFAULT_REPO_DETAIL_WIDTH_PCT,
-                height_pct: None,
-            }
-        );
+        assert_eq!(state.modal, ModalState::RepoDetail { scroll: 0 });
 
         let _ = update(&mut state, Action::ModalMoveDown);
         let _ = update(&mut state, Action::ModalMoveDown);
-        assert_eq!(
-            state.modal,
-            ModalState::RepoDetail {
-                scroll: 2,
-                width_pct: crate::app::state::DEFAULT_REPO_DETAIL_WIDTH_PCT,
-                height_pct: None,
-            }
-        );
+        assert_eq!(state.modal, ModalState::RepoDetail { scroll: 2 });
 
         let _ = update(&mut state, Action::ModalMoveUp);
-        assert_eq!(
-            state.modal,
-            ModalState::RepoDetail {
-                scroll: 1,
-                width_pct: crate::app::state::DEFAULT_REPO_DETAIL_WIDTH_PCT,
-                height_pct: None,
-            }
-        );
+        assert_eq!(state.modal, ModalState::RepoDetail { scroll: 1 });
 
         let _ = update(&mut state, Action::ModalCancel);
         assert_eq!(state.modal, ModalState::None);
