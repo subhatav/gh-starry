@@ -15,6 +15,9 @@ use ratatui::backend::CrosstermBackend;
 use tokio::sync::mpsc;
 
 use gh_starry::app::{Action, AppState, Effect, ModalState, update};
+use gh_starry::cli::{
+    CliCommand, format_help, format_update_help, format_version, parse_args, update as cli_update,
+};
 use gh_starry::github::{GitHubClient, execute_reorder_push, resolve_token};
 use gh_starry::ui;
 
@@ -255,6 +258,36 @@ fn open_url_in_browser(url: &str) -> Result<(), String> {
 #[tokio::main]
 #[allow(clippy::too_many_lines)]
 async fn main() -> Result<()> {
+    match parse_args(std::env::args().skip(1)) {
+        Ok(CliCommand::RunTui) => {}
+        Ok(CliCommand::Help) => {
+            println!("{}", format_help());
+            return Ok(());
+        }
+        Ok(CliCommand::UpdateHelp) => {
+            println!("{}", format_update_help());
+            return Ok(());
+        }
+        Ok(CliCommand::Version) => {
+            println!("{}", format_version());
+            return Ok(());
+        }
+        Ok(CliCommand::Update) => match cli_update::run_update_check().await {
+            Ok(message) => {
+                println!("{message}");
+                return Ok(());
+            }
+            Err(err) => {
+                eprintln!("error: {err}");
+                std::process::exit(1);
+            }
+        },
+        Err(err) => {
+            eprintln!("error: {err}\nRun 'gh-starry --help' for usage.");
+            std::process::exit(2);
+        }
+    }
+
     let mut client = resolve_token()
         .ok()
         .and_then(|token| GitHubClient::new(&token).ok());
