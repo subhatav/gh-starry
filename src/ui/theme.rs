@@ -475,9 +475,9 @@ pub const fn reorder_ribbon_key() -> &'static str {
 #[must_use]
 pub const fn format_reorder_help_keys(is_macos: bool) -> &'static str {
     if is_macos {
-        "Opt+Up / Opt+Dn"
+        "Opt+↑/↓"
     } else {
-        "Alt+Up / Alt+Dn"
+        "Alt+↑/↓"
     }
 }
 
@@ -495,8 +495,8 @@ mod tests {
     fn platform_reorder_hints_use_opt_on_macos_and_alt_elsewhere() {
         assert_eq!(format_reorder_ribbon_key(true), "[Opt+↑/↓]");
         assert_eq!(format_reorder_ribbon_key(false), "[Alt+↑/↓]");
-        assert_eq!(format_reorder_help_keys(true), "Opt+Up / Opt+Dn");
-        assert_eq!(format_reorder_help_keys(false), "Alt+Up / Alt+Dn");
+        assert_eq!(format_reorder_help_keys(true), "Opt+↑/↓");
+        assert_eq!(format_reorder_help_keys(false), "Alt+↑/↓");
     }
 
     #[test]

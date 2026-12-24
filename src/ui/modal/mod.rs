@@ -1161,8 +1161,8 @@ mod tests {
 
     #[test]
     fn help_modal_alignment_title_and_sidebar_wording() {
-        let lines =
-            help::build_help_lines(&crate::ui::theme::palette(crate::domain::ThemeId::default()));
+        let palette = crate::ui::theme::palette(crate::domain::ThemeId::default());
+        let lines = help::build_help_lines(&palette);
         let mut description_cols = Vec::new();
         let mut full_text = String::new();
 
@@ -1171,7 +1171,6 @@ mod tests {
             full_text.push_str(&row_text);
             full_text.push('\n');
 
-            // Shortcut rows have 4 spans: indent, keys, padding, description.
             if line.spans.len() == 4 {
                 let prefix_width =
                     line.spans[0].width() + line.spans[1].width() + line.spans[2].width();
@@ -1190,15 +1189,32 @@ mod tests {
             "all Help modal descriptions must align at column {expected_col}, got {description_cols:?}"
         );
 
-        assert!(full_text.contains("Shrink / widen sidebar split"));
-        assert!(full_text.contains("Shrink / grow bottom Details pane"));
-        assert!(full_text.contains("Reset layout"));
+        let max_row_width = lines.iter().skip(2).map(Line::width).max().unwrap_or(0);
+        assert!(
+            lines[0].width() <= max_row_width,
+            "intro note width ({}) must not exceed content width ({max_row_width})",
+            lines[0].width()
+        );
+
+        for title in [
+            "▸ Navigation",
+            "▸ Mouse",
+            "▸ Star Lists",
+            "▸ Sort & Order",
+            "▸ Utilities",
+        ] {
+            assert!(full_text.contains(title), "missing section {title}");
+        }
+        assert!(full_text.contains("Single-letter shortcuts are case-insensitive."));
+        assert!(full_text.contains("[ / ] · { / } · |"));
+        assert!(full_text.contains("j/k, ↑/↓"));
+        assert!(full_text.contains("Tab, h/l, ←/→"));
         assert!(full_text.contains("Reset order"));
-        assert!(!full_text.contains("left sidebar"));
+        assert!(!full_text.contains("Sorting & Order"));
 
         let mut state = AppState::new();
         state.modal = ModalState::Help { scroll: 0 };
-        for (w, h) in [(60, 20), (80, 24), (140, 40)] {
+        for (w, h) in [(60, 20), (80, 20), (80, 24), (140, 40)] {
             let backend = TestBackend::new(w, h);
             let mut terminal = Terminal::new(backend).expect("test backend");
             terminal
@@ -1207,6 +1223,10 @@ mod tests {
             let text = buffer_text(&terminal);
             assert!(text.contains(" Help "));
             assert!(!text.contains("gh-starry"));
+            assert!(
+                active_modal_geometry(Rect::new(0, 0, w, h), &state).is_some(),
+                "expected hit rect for Help modal at {w}x{h}"
+            );
         }
     }
 
