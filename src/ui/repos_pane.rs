@@ -1,3 +1,5 @@
+use std::fmt::Write as _;
+
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Rect};
 use ratatui::text::Line;
@@ -29,41 +31,42 @@ pub fn render(
         }
     };
 
-    let mut bottom_badges: Vec<String> = Vec::new();
+    let mut bottom_badges = String::new();
     let is_dirty = state.active_list_is_dirty();
     if let Some(badge) = state.active_list_order_state().compact_badge() {
+        let _ = write!(bottom_badges, " {badge}");
         if is_dirty {
-            bottom_badges.push(format!("{badge} *Unsaved"));
-        } else {
-            bottom_badges.push(badge.to_owned());
+            bottom_badges.push_str(" *Unsaved");
         }
     } else if is_dirty {
-        bottom_badges.push("*Unsaved".to_owned());
+        bottom_badges.push_str(" *Unsaved");
     }
     if state.filter_editing {
-        bottom_badges.push(format!("[/{}_]", state.filter_query));
+        let _ = write!(bottom_badges, " [/{}_]", state.filter_query);
     } else if !state.filter_query.is_empty() {
-        bottom_badges.push(format!("[/{}]", state.filter_query));
+        let _ = write!(bottom_badges, " [/{}]", state.filter_query);
     }
     if !state.selected_repo_ids.is_empty() {
-        bottom_badges.push(format!("[{} Selected]", state.selected_repo_ids.len()));
+        let _ = write!(
+            bottom_badges,
+            " [{} Selected]",
+            state.selected_repo_ids.len()
+        );
+    }
+    if !bottom_badges.is_empty() {
+        bottom_badges.push(' ');
     }
 
     let visible_rows = usize::from(area.height.saturating_sub(3)).max(1);
     let page_info = compute_pagination(visible.len(), state.selected_repo, visible_rows);
-    let joined_badges = bottom_badges.join(" ");
-    let badge_width = if joined_badges.is_empty() {
-        0
-    } else {
-        joined_badges.chars().count().saturating_add(2)
-    };
+    let badge_width = bottom_badges.chars().count();
     let available_right = usize::from(area.width)
         .saturating_sub(badge_width)
         .saturating_sub(4);
 
     let mut block = palette.rounded_block(&active_title, focused);
-    if !joined_badges.is_empty() {
-        block = block.title_bottom(Line::from(format!(" {joined_badges} ")).left_aligned());
+    if !bottom_badges.is_empty() {
+        block = block.title_bottom(Line::from(bottom_badges).left_aligned());
     }
     if let Some(indicator) = format_page_indicator(&page_info, available_right) {
         block = block.title_bottom(Line::from(format!(" {indicator} ")).right_aligned());
