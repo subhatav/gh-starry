@@ -332,15 +332,20 @@ pub(super) fn handle_modal_confirm(state: &mut AppState) -> Vec<Effect> {
         ModalState::SortPicker { selected } => {
             if let Some(&mode) = SortMode::ALL.get(selected) {
                 apply_sort_to_active_list(state, mode);
+                state.animation.trigger_pulse("SORT", 10);
             }
             Vec::new()
         }
         ModalState::ThemePicker {
+            previous,
             cursor_family,
             cursor_variant,
-            ..
         } => {
-            state.theme = crate::domain::ThemeId::new(cursor_family, cursor_variant);
+            let next_theme = crate::domain::ThemeId::new(cursor_family, cursor_variant);
+            state.theme = next_theme;
+            if next_theme != previous {
+                state.animation.trigger_pulse("THEME", 10);
+            }
             state.toast = Some(Toast::success(format!(
                 "Theme: {}",
                 state.theme.display_name()
